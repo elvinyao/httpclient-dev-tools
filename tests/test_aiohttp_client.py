@@ -716,4 +716,3 @@ def test_empty_retry_after_header_does_not_trigger_retry() -> None:
             assert len(server.requests) == 1
 
     run(scenario())
-

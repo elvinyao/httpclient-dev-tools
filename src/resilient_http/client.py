@@ -8,7 +8,7 @@ and never wraps or translates Requests exceptions.
 from __future__ import annotations
 
 from collections.abc import Collection
-from typing import Any, Optional, Union
+from typing import Any, ClassVar, Optional, Union
 
 import requests
 from requests.adapters import HTTPAdapter
@@ -31,7 +31,7 @@ class _TimeoutSession(requests.Session):
     # requests.Session pickles only the attributes listed in __attrs__. Without
     # this entry an unpickled session would lose its default timeout and fail
     # with AttributeError on the first request.
-    __attrs__ = [*requests.Session.__attrs__, "_default_timeout"]
+    __attrs__: ClassVar[list[str]] = [*requests.Session.__attrs__, "_default_timeout"]
 
     def __init__(self, timeout: _Timeout) -> None:
         super().__init__()

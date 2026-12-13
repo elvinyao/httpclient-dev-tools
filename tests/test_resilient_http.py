@@ -1402,4 +1402,3 @@ def test_create_retry_normalizes_methods_and_rejects_empty_or_string() -> None:
     # 空集合报错（避免意外导致全方法重试）
     with pytest.raises(ValueError, match="must not be empty"):
         create_retry(allowed_methods=[])
-

@@ -722,4 +722,3 @@ def test_client_factories_reject_invalid_timeout_values(
 
     with pytest.raises(ValueError, match="finite and greater than 0"):
         factory(create_retry(total=0), timeout=invalid_timeout)
-
