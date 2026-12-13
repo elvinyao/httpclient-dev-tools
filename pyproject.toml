@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools>=68"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -8,10 +8,38 @@ version = "0.5.0"
 description = "Minimal retry client factories for Requests, HTTPX, and aiohttp."
 readme = "README.md"
 requires-python = ">=3.9"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "Elvin Yao" }]
+keywords = ["http", "retry", "requests", "httpx", "aiohttp", "urllib3", "backoff", "timeout"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Developers",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.9",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Framework :: AsyncIO",
+    "Framework :: aiohttp",
+    "Topic :: Internet :: WWW/HTTP",
+    "Topic :: Software Development :: Libraries :: Python Modules",
+    "Typing :: Typed",
+]
 dependencies = [
     "requests>=2.32.5,<3",
     "urllib3>=2.6.3,<3",
 ]
+
+[project.urls]
+Homepage = "https://github.com/elvinyao/httpclient-dev-tools"
+Documentation = "https://github.com/elvinyao/httpclient-dev-tools/tree/main/docs"
+Repository = "https://github.com/elvinyao/httpclient-dev-tools"
+Issues = "https://github.com/elvinyao/httpclient-dev-tools/issues"
+Changelog = "https://github.com/elvinyao/httpclient-dev-tools/blob/main/CHANGELOG.md"
 
 [project.optional-dependencies]
 httpx = [
