@@ -17,7 +17,7 @@ The library is a thin factory layer between Requests and urllib3's `Retry`. It
 exposes three names:
 
 ```python
-from resilient_http import Retry, create_retry, create_session
+from resilient_http_client import Retry, create_retry, create_session
 ```
 
 - `Retry`: the native `urllib3.util.Retry`, for advanced configuration.
@@ -63,7 +63,7 @@ Python 3.9 or newer is supported.
 ```python
 import requests
 
-from resilient_http import create_retry, create_session
+from resilient_http_client import create_retry, create_session
 
 
 retry = create_retry()
@@ -300,7 +300,7 @@ The helper deliberately covers only the common parameters. For anything it
 does not expose, use the exported native Retry directly:
 
 ```python
-from resilient_http import Retry, create_session
+from resilient_http_client import Retry, create_session
 
 
 retry = Retry(
@@ -520,7 +520,7 @@ import logging
 
 import requests
 
-from resilient_http import create_retry, create_session
+from resilient_http_client import create_retry, create_session
 
 
 logger = logging.getLogger(__name__)

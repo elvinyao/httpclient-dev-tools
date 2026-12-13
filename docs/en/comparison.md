@@ -32,7 +32,7 @@ underlying client just for retries.
 | Item | Requests | HTTPX | aiohttp |
 |---|---|---|---|
 | Install | base package | `[httpx]` extra | `[aiohttp]` extra |
-| Import | `resilient_http` | `resilient_http.httpx` | `resilient_http.aiohttp` |
+| Import | `resilient_http_client` | `resilient_http_client.httpx` | `resilient_http_client.aiohttp` |
 | Retry type | `urllib3.util.Retry` | `httpx_retries.Retry` | `urllib3.util.Retry` |
 | Factory | `create_session` | `create_client` / `create_async_client` | `create_session` |
 | Returns | `requests.Session` | `httpx.Client` / `AsyncClient` | `aiohttp.ClientSession` |
@@ -74,7 +74,7 @@ still applies.
 `httpx_retries.Retry` 0.4.6 only has `total`:
 
 ```python
-from resilient_http.httpx import create_retry
+from resilient_http_client.httpx import create_retry
 
 
 retry = create_retry(total=5)

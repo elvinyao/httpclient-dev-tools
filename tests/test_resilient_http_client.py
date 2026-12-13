@@ -26,8 +26,8 @@ from urllib3.exceptions import ProxyError as Urllib3ProxyError
 from urllib3.exceptions import SSLError as Urllib3SSLError
 from urllib3.util import Retry
 
-import resilient_http
-from resilient_http import create_retry, create_session
+import resilient_http_client
+from resilient_http_client import create_retry, create_session
 
 # 中文测试说明使用中文全角标点，以保持注释的自然可读性。
 # ruff: noqa: RUF002, RUF003
@@ -312,10 +312,10 @@ def contains_exception(error: BaseException, expected_type: type[BaseException])
 def test_only_retry_and_factories_are_public() -> None:
     """场景：使用者从包根入口导入；预期：仅暴露原生 Retry、两个 factory，旧 API 不再可见。"""
 
-    assert resilient_http.__all__ == ["Retry", "create_retry", "create_session"]
-    assert resilient_http.Retry is Retry
-    assert resilient_http.create_retry is create_retry
-    assert resilient_http.create_session is create_session
+    assert resilient_http_client.__all__ == ["Retry", "create_retry", "create_session"]
+    assert resilient_http_client.Retry is Retry
+    assert resilient_http_client.create_retry is create_retry
+    assert resilient_http_client.create_session is create_session
 
     old_symbols = (
         "AsyncHttpClient",
@@ -332,7 +332,7 @@ def test_only_retry_and_factories_are_public() -> None:
         "TimeoutConfig",
         "retry_from_dict",
     )
-    assert all(not hasattr(resilient_http, name) for name in old_symbols)
+    assert all(not hasattr(resilient_http_client, name) for name in old_symbols)
 
 
 def test_create_retry_builds_documented_default_policy() -> None:

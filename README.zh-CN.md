@@ -26,10 +26,10 @@
 
 ```python
 # Requests
-from resilient_http import Retry, create_retry, create_session
+from resilient_http_client import Retry, create_retry, create_session
 
 # HTTPX
-from resilient_http.httpx import (
+from resilient_http_client.httpx import (
     Retry,
     create_async_client,
     create_client,
@@ -37,7 +37,7 @@ from resilient_http.httpx import (
 )
 
 # aiohttp
-from resilient_http.aiohttp import Retry, create_retry, create_session
+from resilient_http_client.aiohttp import Retry, create_retry, create_session
 ```
 
 ## 安装
@@ -77,7 +77,7 @@ uv add 'resilient-http-client @ git+https://github.com/elvinyao/httpclient-dev-t
 ```python
 import requests
 
-from resilient_http import create_retry, create_session
+from resilient_http_client import create_retry, create_session
 
 
 try:
@@ -99,7 +99,7 @@ except requests.RequestException:
 ```python
 import httpx
 
-from resilient_http.httpx import create_client, create_retry
+from resilient_http_client.httpx import create_client, create_retry
 
 
 try:
@@ -116,7 +116,7 @@ except httpx.HTTPError:
 ```python
 import httpx
 
-from resilient_http.httpx import create_async_client, create_retry
+from resilient_http_client.httpx import create_async_client, create_retry
 
 
 async def fetch_health() -> dict:
@@ -139,7 +139,7 @@ async def fetch_health() -> dict:
 ```python
 import aiohttp
 
-from resilient_http.aiohttp import create_retry, create_session
+from resilient_http_client.aiohttp import create_retry, create_session
 
 
 async def fetch_health() -> dict:

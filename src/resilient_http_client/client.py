@@ -1,6 +1,6 @@
 """Requests backend: native ``requests.Session`` objects with urllib3 retries.
 
-This module is re-exported by the package root, so ``from resilient_http import
+This module is re-exported by the package root, so ``from resilient_http_client import
 create_session`` keeps working. It deliberately returns plain Requests objects
 and never wraps or translates Requests exceptions.
 """

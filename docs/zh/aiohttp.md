@@ -19,7 +19,7 @@ uv add 'resilient-http-client[aiohttp]'
 ```
 
 ```python
-from resilient_http.aiohttp import Retry, create_retry, create_session
+from resilient_http_client.aiohttp import Retry, create_retry, create_session
 ```
 
 - `Retry` 是 `urllib3.util.Retry`。
@@ -35,7 +35,7 @@ from resilient_http.aiohttp import Retry, create_retry, create_session
 ```python
 import aiohttp
 
-from resilient_http.aiohttp import create_retry, create_session
+from resilient_http_client.aiohttp import create_retry, create_session
 
 
 async def get_user(session: aiohttp.ClientSession, user_id: str) -> dict:

@@ -14,8 +14,8 @@ import httpx
 import pytest
 from httpx_retries import Retry, RetryTransport
 
-import resilient_http.httpx as httpx_client
-from resilient_http.httpx import create_async_client, create_client, create_retry
+import resilient_http_client.httpx as httpx_client
+from resilient_http_client.httpx import create_async_client, create_client, create_retry
 
 # ruff: noqa: RUF002
 

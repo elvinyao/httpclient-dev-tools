@@ -29,7 +29,7 @@ method gate、timeout 和 redirect 是否符合业务预期。
 | 项目 | Requests | HTTPX | aiohttp |
 |---|---|---|---|
 | 安装 | 基础包 | `[httpx]` extra | `[aiohttp]` extra |
-| import | `resilient_http` | `resilient_http.httpx` | `resilient_http.aiohttp` |
+| import | `resilient_http_client` | `resilient_http_client.httpx` | `resilient_http_client.aiohttp` |
 | Retry 类型 | `urllib3.util.Retry` | `httpx_retries.Retry` | `urllib3.util.Retry` |
 | factory | `create_session` | `create_client` / `create_async_client` | `create_session` |
 | 返回类型 | `requests.Session` | `httpx.Client` / `AsyncClient` | `aiohttp.ClientSession` |
@@ -69,7 +69,7 @@ create_retry(
 HTTPX 0.4.6 的 `httpx_retries.Retry` 只有 `total`：
 
 ```python
-from resilient_http.httpx import create_retry
+from resilient_http_client.httpx import create_retry
 
 
 retry = create_retry(total=5)

@@ -14,7 +14,7 @@
 这个库是 Requests 和 urllib3 Retry 之间的一层很薄的 factory，只公开三个入口：
 
 ```python
-from resilient_http import Retry, create_retry, create_session
+from resilient_http_client import Retry, create_retry, create_session
 ```
 
 - `Retry`：原生 `urllib3.util.Retry`，供高级配置直接使用。
@@ -56,7 +56,7 @@ uv add --editable /path/to/httpclient-dev-tools
 ```python
 import requests
 
-from resilient_http import create_retry, create_session
+from resilient_http_client import create_retry, create_session
 
 
 retry = create_retry()
@@ -277,7 +277,7 @@ helper 有意只覆盖常用参数。需要 helper 没有开放的参数时，�
 原生 Retry：
 
 ```python
-from resilient_http import Retry, create_session
+from resilient_http_client import Retry, create_session
 
 
 retry = Retry(
@@ -485,7 +485,7 @@ import logging
 
 import requests
 
-from resilient_http import create_retry, create_session
+from resilient_http_client import create_retry, create_session
 
 
 logger = logging.getLogger(__name__)

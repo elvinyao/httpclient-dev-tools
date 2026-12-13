@@ -31,10 +31,10 @@ submodules so their `Retry` types and factories never mix:
 
 ```python
 # Requests
-from resilient_http import Retry, create_retry, create_session
+from resilient_http_client import Retry, create_retry, create_session
 
 # HTTPX
-from resilient_http.httpx import (
+from resilient_http_client.httpx import (
     Retry,
     create_async_client,
     create_client,
@@ -42,7 +42,7 @@ from resilient_http.httpx import (
 )
 
 # aiohttp
-from resilient_http.aiohttp import Retry, create_retry, create_session
+from resilient_http_client.aiohttp import Retry, create_retry, create_session
 ```
 
 ## Installation
@@ -85,7 +85,7 @@ its `get_user()` example.
 ```python
 import requests
 
-from resilient_http import create_retry, create_session
+from resilient_http_client import create_retry, create_session
 
 
 try:
@@ -107,7 +107,7 @@ Synchronous client:
 ```python
 import httpx
 
-from resilient_http.httpx import create_client, create_retry
+from resilient_http_client.httpx import create_client, create_retry
 
 
 try:
@@ -124,7 +124,7 @@ The async client uses the same policy:
 ```python
 import httpx
 
-from resilient_http.httpx import create_async_client, create_retry
+from resilient_http_client.httpx import create_async_client, create_retry
 
 
 async def fetch_health() -> dict:
@@ -147,7 +147,7 @@ Full guide: [HTTPX backend](https://github.com/elvinyao/httpclient-dev-tools/blo
 ```python
 import aiohttp
 
-from resilient_http.aiohttp import create_retry, create_session
+from resilient_http_client.aiohttp import create_retry, create_session
 
 
 async def fetch_health() -> dict:

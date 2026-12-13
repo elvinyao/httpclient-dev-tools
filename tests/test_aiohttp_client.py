@@ -11,8 +11,8 @@ import aiohttp
 import pytest
 from aiohttp import web
 
-import resilient_http.aiohttp as aiohttp_client
-from resilient_http import Retry, create_retry
+import resilient_http_client.aiohttp as aiohttp_client
+from resilient_http_client import Retry, create_retry
 
 # ruff: noqa: RUF002, SIM117
 

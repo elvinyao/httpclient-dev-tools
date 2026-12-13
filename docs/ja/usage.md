@@ -17,7 +17,7 @@ Requests の API だけを公開しているため、HTTPX や aiohttp の extra
 公開しているのは次の 3 つだけです。
 
 ```python
-from resilient_http import Retry, create_retry, create_session
+from resilient_http_client import Retry, create_retry, create_session
 ```
 
 - `Retry`：標準の `urllib3.util.Retry`。高度な設定に直接使えます。
@@ -62,7 +62,7 @@ Python 3.9 以上に対応しています。
 ```python
 import requests
 
-from resilient_http import create_retry, create_session
+from resilient_http_client import create_retry, create_session
 
 
 retry = create_retry()
@@ -299,7 +299,7 @@ with create_session(retry, timeout=(3, 20)) as session:
 公開している標準の Retry を直接使ってください。
 
 ```python
-from resilient_http import Retry, create_session
+from resilient_http_client import Retry, create_session
 
 
 retry = Retry(
@@ -519,7 +519,7 @@ import logging
 
 import requests
 
-from resilient_http import create_retry, create_session
+from resilient_http_client import create_retry, create_session
 
 
 logger = logging.getLogger(__name__)

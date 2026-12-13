@@ -20,15 +20,15 @@ import importlib.metadata
 import importlib.resources
 import sys
 
-import resilient_http
-import resilient_http.aiohttp
-import resilient_http.httpx
+import resilient_http_client
+import resilient_http_client.aiohttp
+import resilient_http_client.httpx
 
 expected = sys.argv[1]
 installed = importlib.metadata.version("resilient-http-client")
 assert installed == expected, (installed, expected)
-assert importlib.resources.files("resilient_http").joinpath("py.typed").is_file()
+assert importlib.resources.files("resilient_http_client").joinpath("py.typed").is_file()
 assert importlib.metadata.metadata("resilient-http-client")["License-Expression"] == "MIT"
-resilient_http.create_session(resilient_http.create_retry(), timeout=(3, 20)).close()
+resilient_http_client.create_session(resilient_http_client.create_retry(), timeout=(3, 20)).close()
 print(f"resilient-http-client {installed} imports cleanly")
 PY

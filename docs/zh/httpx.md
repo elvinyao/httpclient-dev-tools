@@ -20,7 +20,7 @@ uv add 'resilient-http-client[httpx]'
 HTTPX API 位于独立子模块：
 
 ```python
-from resilient_http.httpx import (
+from resilient_http_client.httpx import (
     Retry,
     create_async_client,
     create_client,
@@ -43,7 +43,7 @@ from resilient_http.httpx import (
 ```python
 import httpx
 
-from resilient_http.httpx import create_client, create_retry
+from resilient_http_client.httpx import create_client, create_retry
 
 
 def get_user(client: httpx.Client, user_id: str) -> dict:
@@ -73,7 +73,7 @@ with create_client(create_retry(), timeout=(3, 20)) as client:
 ```python
 import httpx
 
-from resilient_http.httpx import create_async_client, create_retry
+from resilient_http_client.httpx import create_async_client, create_retry
 
 
 async def get_user(client: httpx.AsyncClient, user_id: str) -> dict:
@@ -245,7 +245,7 @@ backoff_factor * 2 ** attempts_made
 ```python
 import httpx
 
-from resilient_http.httpx import Retry, create_client
+from resilient_http_client.httpx import Retry, create_client
 
 
 retry = Retry(
@@ -448,7 +448,7 @@ proxy、TLS/mTLS、HTTP/2、连接上限、UDS 或 local address 等底层配置
 ```python
 import httpx
 
-from resilient_http.httpx import create_client, create_retry
+from resilient_http_client.httpx import create_client, create_retry
 
 
 transport = httpx.HTTPTransport(
@@ -488,7 +488,7 @@ client.event_hooks["response"] = [log_response]
 
 ## 10. 生产检查清单
 
-- 安装了 `[httpx]` extra，并从 `resilient_http.httpx` 导入 Retry。
+- 安装了 `[httpx]` extra，并从 `resilient_http_client.httpx` 导入 Retry。
 - 显式配置了 timeout，理解它不是总 deadline。
 - 接受只有 `total`、没有分类预算的限制。
 - 已确认 `allowed_methods` 会同时限制 connect 和 status retry。

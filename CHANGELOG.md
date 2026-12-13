@@ -13,6 +13,11 @@ First release intended for PyPI.
 
 ### Breaking
 
+- The import package is renamed from `resilient_http` to
+  `resilient_http_client` (for example
+  `from resilient_http_client import create_retry, create_session`), so it
+  matches the distribution name and does not collide with the unrelated
+  `resilient-http` package on PyPI, which also installs `resilient_http`.
 - `timeout` is now a required keyword argument of every factory
   (`create_session()`, `create_client()`, `create_async_client()`, aiohttp
   `create_session()`). Omitting it raises `TypeError`; pass `timeout=None`

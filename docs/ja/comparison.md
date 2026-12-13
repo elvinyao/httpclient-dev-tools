@@ -32,7 +32,7 @@
 | 項目 | Requests | HTTPX | aiohttp |
 |---|---|---|---|
 | インストール | 基本パッケージ | `[httpx]` extra | `[aiohttp]` extra |
-| import | `resilient_http` | `resilient_http.httpx` | `resilient_http.aiohttp` |
+| import | `resilient_http_client` | `resilient_http_client.httpx` | `resilient_http_client.aiohttp` |
 | Retry の型 | `urllib3.util.Retry` | `httpx_retries.Retry` | `urllib3.util.Retry` |
 | ファクトリ | `create_session` | `create_client` / `create_async_client` | `create_session` |
 | 戻り値 | `requests.Session` | `httpx.Client` / `AsyncClient` | `aiohttp.ClientSession` |
@@ -73,7 +73,7 @@ create_retry(
 `httpx_retries.Retry` 0.4.6 には `total` しかありません。
 
 ```python
-from resilient_http.httpx import create_retry
+from resilient_http_client.httpx import create_retry
 
 
 retry = create_retry(total=5)

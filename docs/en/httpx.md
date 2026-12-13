@@ -21,7 +21,7 @@ uv add 'resilient-http-client[httpx]'
 The HTTPX API lives in its own submodule:
 
 ```python
-from resilient_http.httpx import (
+from resilient_http_client.httpx import (
     Retry,
     create_async_client,
     create_client,
@@ -45,7 +45,7 @@ clear `TypeError` before creating any connection pool.
 ```python
 import httpx
 
-from resilient_http.httpx import create_client, create_retry
+from resilient_http_client.httpx import create_client, create_retry
 
 
 def get_user(client: httpx.Client, user_id: str) -> dict:
@@ -76,7 +76,7 @@ bypass the factory.
 ```python
 import httpx
 
-from resilient_http.httpx import create_async_client, create_retry
+from resilient_http_client.httpx import create_async_client, create_retry
 
 
 async def get_user(client: httpx.AsyncClient, user_id: str) -> dict:
@@ -268,7 +268,7 @@ Advanced example:
 ```python
 import httpx
 
-from resilient_http.httpx import Retry, create_client
+from resilient_http_client.httpx import Retry, create_client
 
 
 retry = Retry(
@@ -486,7 +486,7 @@ in exactly one `RetryTransport`:
 ```python
 import httpx
 
-from resilient_http.httpx import create_client, create_retry
+from resilient_http_client.httpx import create_client, create_retry
 
 
 transport = httpx.HTTPTransport(
@@ -533,7 +533,7 @@ client.event_hooks["response"] = [log_response]
 ## 10. Production checklist
 
 - The `[httpx]` extra is installed, and Retry is imported from
-  `resilient_http.httpx`.
+  `resilient_http_client.httpx`.
 - A timeout is set explicitly, and everyone knows it is not an overall
   deadline.
 - You accept that there is only `total` and no per-category budget.

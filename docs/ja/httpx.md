@@ -21,7 +21,7 @@ uv add 'resilient-http-client[httpx]'
 HTTPX の API は独立したサブモジュールにあります。
 
 ```python
-from resilient_http.httpx import (
+from resilient_http_client.httpx import (
     Retry,
     create_async_client,
     create_client,
@@ -45,7 +45,7 @@ from resilient_http.httpx import (
 ```python
 import httpx
 
-from resilient_http.httpx import create_client, create_retry
+from resilient_http_client.httpx import create_client, create_retry
 
 
 def get_user(client: httpx.Client, user_id: str) -> dict:
@@ -76,7 +76,7 @@ with create_client(create_retry(), timeout=(3, 20)) as client:
 ```python
 import httpx
 
-from resilient_http.httpx import create_async_client, create_retry
+from resilient_http_client.httpx import create_async_client, create_retry
 
 
 async def get_user(client: httpx.AsyncClient, user_id: str) -> dict:
@@ -267,7 +267,7 @@ backoff_factor * 2 ** attempts_made
 ```python
 import httpx
 
-from resilient_http.httpx import Retry, create_client
+from resilient_http_client.httpx import Retry, create_client
 
 
 retry = Retry(
@@ -486,7 +486,7 @@ async with create_async_client(create_retry(), timeout=(3, 20)) as client:
 ```python
 import httpx
 
-from resilient_http.httpx import create_client, create_retry
+from resilient_http_client.httpx import create_client, create_retry
 
 
 transport = httpx.HTTPTransport(
@@ -532,7 +532,7 @@ client.event_hooks["response"] = [log_response]
 
 ## 10. 本番環境チェックリスト
 
-- `[httpx]` extra をインストールし、Retry を `resilient_http.httpx` から
+- `[httpx]` extra をインストールし、Retry を `resilient_http_client.httpx` から
   import している。
 - タイムアウトを明示的に設定し、それが全体のデッドラインではないことを理解して
   いる。
