@@ -42,20 +42,27 @@ import httpx
 from resilient_http.httpx import create_client, create_retry
 
 
-def get_user(user_id: str) -> dict:
-    retry = create_retry()
-
+def get_user(client: httpx.Client, user_id: str) -> dict:
     try:
-        with create_client(retry, timeout=(3, 20)) as client:
-            response = client.get(
-                f"https://api.example.com/v1/users/{user_id}",
-            )
-            response.raise_for_status()
-            return response.json()
+        response = client.get(f"/v1/users/{user_id}")
+        response.raise_for_status()
+        return response.json()
     except httpx.HTTPError:
         # 这里看到的是所有内部 attempts 结束后的最终 HTTPX 异常。
         raise
+
+
+# 应用启动时创建一次，所有调用复用同一个 Client 和连接池；退出时关闭。
+with create_client(create_retry(), timeout=(3, 20)) as client:
+    client.base_url = "https://api.example.com"
+    client.headers["User-Agent"] = "my-service/1.0"
+
+    first = get_user(client, "123")
+    second = get_user(client, "456")
 ```
+
+`base_url`、`headers`、`auth`、`event_hooks` 都是原生 `httpx.Client` 的可写属性，
+在 factory 返回后直接设置即可，不需要绕开 factory。
 
 ### 2.2 异步 Client
 
@@ -65,21 +72,21 @@ import httpx
 from resilient_http.httpx import create_async_client, create_retry
 
 
-async def get_user(user_id: str) -> dict:
-    retry = create_retry()
-
+async def get_user(client: httpx.AsyncClient, user_id: str) -> dict:
     try:
-        async with create_async_client(
-            retry,
-            timeout=(3, 20),
-        ) as client:
-            response = await client.get(
-                f"https://api.example.com/v1/users/{user_id}",
-            )
-            response.raise_for_status()
-            return response.json()
+        response = await client.get(f"/v1/users/{user_id}")
+        response.raise_for_status()
+        return response.json()
     except httpx.HTTPError:
         raise
+
+
+async def main() -> None:
+    # 例如在 FastAPI lifespan 中创建一次，所有请求复用，关闭应用时退出。
+    async with create_async_client(create_retry(), timeout=(3, 20)) as client:
+        client.base_url = "https://api.example.com"
+        first = await get_user(client, "123")
+        second = await get_user(client, "456")
 ```
 
 同步和异步 factory 使用相同 Retry 配置。同步退避会阻塞当前线程；异步退避通过
@@ -103,6 +110,8 @@ retry = create_retry(
         httpx.ProxyError,
     ),
     backoff_factor=0.5,
+    backoff_jitter=1.0,
+    max_backoff_wait=60.0,
 )
 ```
 
@@ -110,7 +119,6 @@ helper 还固定设置：
 
 ```python
 respect_retry_after_header = True
-backoff_jitter = 0.0
 ```
 
 参数说明：
@@ -122,6 +130,8 @@ backoff_jitter = 0.0
 | `status_forcelist` | `429/500/502/503/504` | 哪些最终响应状态触发重试 |
 | `retry_on_exceptions` | 六种常见 transport 异常 | 哪些 transport 异常触发重试 |
 | `backoff_factor` | `0.5` | 指数退避缩放系数 |
+| `backoff_jitter` | `1.0` | 每次退避中随机化的比例（`0..1`）；`1.0` 为 full jitter，`0` 关闭 |
+| `max_backoff_wait` | `60.0` | 单次等待上限（秒），同时限制指数退避和 `Retry-After` |
 
 `total=3` 表示首次发送后最多 retry 3 次，即最多发送 4 次。每个逻辑请求从
 `attempts_made=0` 开始；一个请求已经消耗的次数不会影响同一 Client 中的下一请求。
@@ -212,8 +222,10 @@ retry = create_retry(retry_on_exceptions=None)
 backoff_factor * 2 ** attempts_made
 ```
 
-helper 关闭 jitter，因此默认 `backoff_factor=0.5` 的前三次 retry 典型等待约为
-`1s、2s、4s`。原生 Retry 默认将每次等待限制在 `max_backoff_wait=120s`。
+默认 `backoff_factor=0.5` 的前三次 retry 计算值为 `1s、2s、4s`。helper 默认
+`backoff_jitter=1.0`（full jitter），实际等待是 0 到该值之间的随机数，避免大量
+实例同时重试；传 `backoff_jitter=0` 可得到固定序列。helper 默认把每次等待限制在
+`max_backoff_wait=60s`（原生 Retry 默认是 120 秒）。
 
 `respect_retry_after_header=True` 时，重试响应上的有效 `Retry-After` 优先于指数退避，
 并同样受 `max_backoff_wait` 限制。需要注意：
@@ -222,8 +234,7 @@ helper 关闭 jitter，因此默认 `backoff_factor=0.5` 的前三次 retry 典�
   让其他状态进入 retry。
 - 无法解析的 header 会记录 warning 并退回指数退避，不会抛 policy 异常。
 - timeout 不会自动截断同步 sleep；异步 Client 的 sleep 可以被外层取消。
-- helper 的固定 jitter 为 0。大量实例同时访问同一上游时，建议直接创建原生
-  Retry 并配置 jitter。
+- 上游返回 `Retry-After: 3600` 时只等 `max_backoff_wait`（默认 60 秒）再试。
 
 高级配置示例：
 
@@ -263,11 +274,14 @@ with create_client(retry, timeout=(3, 20)) as client:
 factory 的主要签名是：
 
 ```python
-def create_client(retry, *, timeout=None, transport=None) -> httpx.Client: ...
+def create_client(retry, *, timeout, transport=None) -> httpx.Client: ...
 
 
-def create_async_client(retry, *, timeout=None, transport=None) -> httpx.AsyncClient: ...
+def create_async_client(retry, *, timeout, transport=None) -> httpx.AsyncClient: ...
 ```
+
+`timeout` 没有默认值，必须显式传入；漏传会立即抛 `TypeError`，避免在不知情时
+关掉 HTTPX 原生的 5 秒默认 timeout。
 
 timeout 可传数字、`httpx.Timeout`，或 2/3/4 元 tuple。factory 会把 tuple 主动
 规范化为 `httpx.Timeout` 的 connect/read/write/pool 字段；其他长度立即抛
@@ -275,11 +289,11 @@ timeout 可传数字、`httpx.Timeout`，或 2/3/4 元 tuple。factory 会把 tu
 
 ### 5.1 默认值与覆盖
 
-`timeout=None` 会明确关闭 HTTPX 原生的 5 秒默认 timeout，以便与 Requests
-factory 的“没有隐藏 timeout”约定一致：
+显式传 `timeout=None` 会关闭 HTTPX 原生的 5 秒默认 timeout，四个阶段都不设限制。
+只在确实需要无限等待时这样写：
 
 ```python
-with create_client(create_retry()) as client:
+with create_client(create_retry(), timeout=None) as client:
     # connect/read/write/pool 均没有 timeout。
     response = client.get(url)
 ```
@@ -458,10 +472,15 @@ transport 传给多个 factory，也不要在 Client 存活期间自行关闭。
 > 时应像上例一样显式构造 `HTTPTransport(proxy=...)`。这不等同于关闭 HTTPTransport
 > 对证书环境变量等其他 `trust_env` 行为。
 
-factory 不转发 `base_url`、默认 headers/auth/cookies 或 event hooks 等 Client 层
-参数。需要这些参数时，直接用 `httpx.Client`/`AsyncClient` 与原生
-`httpx_retries.RetryTransport` 组合；不要再把已经包装的 RetryTransport 传回本
-factory。
+factory 不接收 `base_url`、默认 headers/auth/cookies 或 event hooks 等 Client 层
+参数，但它们都是返回的原生 Client 的可写属性，创建后直接设置即可：
+
+```python
+client = create_client(create_retry(), timeout=(3, 20))
+client.base_url = "https://api.example.com"
+client.headers["Authorization"] = f"Bearer {token}"
+client.event_hooks["response"] = [log_response]
+```
 
 ## 10. 生产检查清单
 

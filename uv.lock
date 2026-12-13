@@ -1088,7 +1088,7 @@ wheels = [
 
 [[package]]
 name = "resilient-http-client"
-version = "0.4.0"
+version = "0.5.0"
 source = { editable = "." }
 dependencies = [
     { name = "requests", version = "2.32.5", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.10'" },
@@ -1122,8 +1122,8 @@ dev = [
 
 [package.metadata]
 requires-dist = [
-    { name = "aiohttp", marker = "extra == 'aiohttp'", specifier = ">=3.13.5,<3.14" },
-    { name = "aiohttp", marker = "extra == 'all'", specifier = ">=3.13.5,<3.14" },
+    { name = "aiohttp", marker = "extra == 'aiohttp'", specifier = ">=3.12,<4" },
+    { name = "aiohttp", marker = "extra == 'all'", specifier = ">=3.12,<4" },
     { name = "httpx", marker = "extra == 'all'", specifier = ">=0.28.1,<1" },
     { name = "httpx", marker = "extra == 'httpx'", specifier = ">=0.28.1,<1" },
     { name = "httpx-retries", marker = "extra == 'all'", specifier = ">=0.4.6,<0.5" },
@@ -1135,7 +1135,7 @@ provides-extras = ["httpx", "aiohttp", "all"]
 
 [package.metadata.requires-dev]
 dev = [
-    { name = "aiohttp", specifier = ">=3.13.5,<3.14" },
+    { name = "aiohttp", specifier = ">=3.12,<4" },
     { name = "httpx", specifier = ">=0.28.1,<1" },
     { name = "httpx-retries", specifier = ">=0.4.6,<0.5" },
     { name = "pytest", specifier = ">=8.3,<9" },

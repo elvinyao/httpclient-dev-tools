@@ -32,6 +32,9 @@ _DEFAULT_RETRY_EXCEPTIONS = (
 # policy across Retry.increment() without maintaining a custom Retry subclass.
 _NO_RETRY_STATUS = -1
 
+_DEFAULT_BACKOFF_JITTER = 1.0
+_DEFAULT_MAX_BACKOFF_WAIT = 60.0
+
 _TIMEOUT_FIELDS = ("connect", "read", "write", "pool")
 
 _Timeout = Union[
@@ -50,11 +53,12 @@ def create_retry(
     status_forcelist: Optional[Collection[int]] = _DEFAULT_STATUS_FORCELIST,
     retry_on_exceptions: Optional[Collection[type[Exception]]] = _DEFAULT_RETRY_EXCEPTIONS,
     backoff_factor: float = 0.5,
+    backoff_jitter: float = _DEFAULT_BACKOFF_JITTER,
+    max_backoff_wait: float = _DEFAULT_MAX_BACKOFF_WAIT,
 ) -> Retry:
     """Return a conservative ``httpx_retries.Retry`` policy for common API calls.
 
-    The helper always sets ``respect_retry_after_header=True`` and
-    ``backoff_jitter=0.0`` (httpx-retries defaults to full jitter). It also
+    The helper always sets ``respect_retry_after_header=True``. It also
     works around two httpx-retries 0.4.6 behaviors where an empty collection
     silently restores the library's broader defaults.
 
@@ -70,8 +74,16 @@ def create_retry(
         retry_on_exceptions: Transport exception types that trigger a retry.
             ``None`` or an empty collection disables exception retries.
         backoff_factor: Exponential backoff scale. httpx-retries waits
-            ``backoff_factor * 2 ** attempts_made`` seconds, i.e. about 1 s,
-            2 s and 4 s for the default ``0.5``, capped at 120 s.
+            ``backoff_factor * 2 ** attempts_made`` seconds, i.e. up to 1 s,
+            2 s and 4 s for the default ``0.5``.
+        backoff_jitter: Fraction of each backoff that is randomized, between
+            ``0`` and ``1``. The default ``1.0`` is full jitter (a random wait
+            between 0 and the computed backoff), so many clients do not retry
+            in lockstep. ``0`` gives the exact sequence above.
+        max_backoff_wait: Upper bound in seconds for one wait, applied both to
+            exponential backoff and to a server ``Retry-After`` header. Larger
+            values are cut down to this bound. Defaults to ``60`` instead of
+            httpx-retries' ``120``.
 
     Returns:
         A new, independent ``httpx_retries.Retry`` instance.
@@ -98,7 +110,8 @@ def create_retry(
         retry_on_exceptions=exceptions,
         backoff_factor=backoff_factor,
         respect_retry_after_header=True,
-        backoff_jitter=0.0,
+        backoff_jitter=backoff_jitter,
+        max_backoff_wait=max_backoff_wait,
     )
 
 
@@ -163,7 +176,7 @@ def _async_transport(transport: Optional[_httpx.AsyncBaseTransport]) -> _httpx.A
 def create_client(
     retry: Retry,
     *,
-    timeout: Optional[_Timeout] = None,
+    timeout: Optional[_Timeout],
     transport: Optional[_httpx.BaseTransport] = None,
 ) -> _httpx.Client:
     """Return a new ``httpx.Client`` whose transport retries with ``retry``.
@@ -174,11 +187,12 @@ def create_client(
     Args:
         retry: The ``httpx_retries.Retry`` policy, typically from
             :func:`create_retry`.
-        timeout: Client default timeout. Accepts a number, a 2/3/4-item tuple
-            mapped to ``(connect, read, write, pool)`` with missing fields set
-            to ``None``, or a native ``httpx.Timeout``. ``None`` (the default)
-            disables HTTPX's built-in 5 second timeout so that no hidden
-            timeout applies. Limits apply to each attempt, not the whole call.
+        timeout: Required client default timeout. Accepts a number, a 2/3/4-item
+            tuple mapped to ``(connect, read, write, pool)`` with missing fields
+            set to ``None``, or a native ``httpx.Timeout``. There is no default
+            value: an explicit ``timeout=None`` disables every limit, including
+            HTTPX's built-in 5 second timeout. Limits apply to each attempt,
+            not the whole call.
         transport: Optional unwrapped native ``httpx.BaseTransport`` (for
             proxies, TLS, HTTP/2 or pool limits). Ownership moves to the
             returned client, which closes it. Never share one transport between
@@ -206,7 +220,7 @@ def create_client(
 def create_async_client(
     retry: Retry,
     *,
-    timeout: Optional[_Timeout] = None,
+    timeout: Optional[_Timeout],
     transport: Optional[_httpx.AsyncBaseTransport] = None,
 ) -> _httpx.AsyncClient:
     """Return a new ``httpx.AsyncClient`` whose transport retries with ``retry``.

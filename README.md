@@ -1,4 +1,4 @@
-# Resilient HTTP Client 0.4.0
+# Resilient HTTP Client 0.5.0
 
 为 Requests、HTTPX 和 aiohttp 提供轻量的 retry client/session factory。
 
@@ -8,10 +8,12 @@
 - 默认 status/read retry 只允许 `GET`、`HEAD`、`OPTIONS`；Requests/aiohttp 的
   connect retry 是例外，详见后端对比。
 - 默认状态码为 `429`、`500`、`502`、`503`、`504`。
-- 默认指数退避系数为 `0.5`，并处理 `Retry-After`。
+- 默认指数退避系数为 `0.5`，带随机 jitter，并处理 `Retry-After`；单次
+  `Retry-After` 等待默认最多 60 秒，避免上游一个 header 卡住 worker 数小时。
 - 每次 factory 默认都创建独立客户端和连接池；HTTPX 显式注入 transport 时由调用方
   保证不复用。
-- timeout 必须由 APP 主动配置；省略时不设置隐藏 timeout。
+- `timeout` 是 factory 的必填参数：必须传数值、tuple 或原生 timeout 对象；
+  确实不要超时时显式传 `timeout=None`。漏传会立即 `TypeError`。
 
 根包继续保持原来的 Requests API。HTTPX 和 aiohttp 使用独立子模块，避免三个
 `Retry` 类型和同名 factory 混在一起：
@@ -34,21 +36,30 @@ from resilient_http.aiohttp import Retry, create_retry, create_session
 
 ## 安装
 
+本项目没有发布到 PyPI，请从 GitHub 安装，并固定到 tag 或 commit。不要直接
+`uv add resilient-http-client`：PyPI 上没有这个包，同名包若被他人注册会被装进来。
+
 Requests 后端是基础安装的一部分：
 
 ```bash
-uv add resilient-http-client
+uv add 'resilient-http-client @ git+https://github.com/elvinyao/httpclient-dev-tools@<tag-or-commit>'
 ```
 
 按需安装 HTTPX、aiohttp 或全部后端：
 
 ```bash
-uv add 'resilient-http-client[httpx]'
-uv add 'resilient-http-client[aiohttp]'
-uv add 'resilient-http-client[all]'
+uv add 'resilient-http-client[httpx] @ git+https://github.com/elvinyao/httpclient-dev-tools@<tag-or-commit>'
+uv add 'resilient-http-client[aiohttp] @ git+https://github.com/elvinyao/httpclient-dev-tools@<tag-or-commit>'
+uv add 'resilient-http-client[all] @ git+https://github.com/elvinyao/httpclient-dev-tools@<tag-or-commit>'
 ```
 
 项目支持 Python 3.9 及以上版本。
+
+## Quickstart
+
+下面的示例为了简短只发一次请求。真实服务应在启动时创建一次 Session/Client，
+在多次 API 调用间复用，退出时关闭；每次调用都新建会反复做 TCP 和 TLS 握手，
+连接池也就失去作用。完整写法见各后端指南中的 `get_user()` 示例。
 
 ## Requests quickstart
 
@@ -155,12 +166,17 @@ async def fetch_health() -> dict:
 
 ## 设计边界
 
-本项目有意不增加自定义 Client、配置模型、业务异常、attempt 统计、base URL、
+本项目有意不增加自定义 Client、配置模型、业务异常、attempt 统计、
 流量控制、熔断或总 deadline。APP 继续使用 Requests、HTTPX、aiohttp 的原生
 request/Response API 处理认证、Cookie、redirect、日志和业务异常转换。factory
-主要接收 retry 与 timeout；HTTPX factory 另提供可选的原生底层 `transport` 注入，
-用于 proxy、TLS、HTTP/2 或连接池配置。其他高级客户端参数继续直接组合底层客户端
-及其 retry 接入点。
+主要接收 retry 与 timeout；其他配置走各库原生的方式：
+
+- Requests：返回的 Session 可直接改 `headers`、`auth`、`proxies`、`verify`、
+  `cert`。
+- HTTPX：可选 `transport=` 注入原生底层 transport，用于 proxy、TLS、HTTP/2 或
+  连接池；`base_url`、`headers`、`auth`、`event_hooks` 可在返回的 Client 上直接设置。
+- aiohttp：其他 `ClientSession` 构造参数（`base_url`、`headers`、`connector`、
+  `trust_env`、`trace_configs` 等）原样透传给 `create_session()`。
 
 ## 本地开发
 

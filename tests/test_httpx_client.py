@@ -184,8 +184,19 @@ def test_create_retry_has_conservative_requests_aligned_defaults() -> None:
         httpx.ProxyError,
     )
     assert retry.backoff_factor == 0.5
-    assert retry.backoff_jitter == 0.0
+    assert retry.backoff_jitter == 1.0
+    assert retry.max_backoff_wait == 60.0
     assert retry.respect_retry_after_header is True
+
+
+def test_create_retry_exposes_jitter_and_wait_cap() -> None:
+    """场景：覆盖 jitter 和单次等待上限；预期：值原样交给 httpx-retries，并同时限制 Retry-After。"""
+
+    retry = create_retry(backoff_jitter=0.0, max_backoff_wait=5.0)
+
+    assert retry.backoff_jitter == 0.0
+    assert retry.max_backoff_wait == 5.0
+    assert retry.increment()._calculate_sleep({"Retry-After": "3600"}) == 5.0
 
 
 def test_create_retry_accepts_supported_policy_overrides() -> None:
@@ -243,7 +254,7 @@ def test_disabled_exception_policy_does_not_retry_transport_error(
         backoff_factor=0,
     )
 
-    with create_client(retry, transport=transport) as client, pytest.raises(httpx.ConnectError):
+    with create_client(retry, transport=transport, timeout=None) as client, pytest.raises(httpx.ConnectError):
         client.get("http://connect.test/resource")
 
     assert transport.calls == 1
@@ -274,14 +285,22 @@ def test_client_factories_reject_non_retry_values(factory: Callable[..., object]
     """场景：factory 收到错误策略类型；预期：在创建连接池前抛出清楚的 TypeError。"""
 
     with pytest.raises(TypeError, match=r"httpx_retries\.Retry"):
-        factory(invalid_retry)  # type: ignore[arg-type]
+        factory(invalid_retry, timeout=None)  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize("factory", [create_client, create_async_client])
+def test_client_factories_require_timeout_argument(factory: Callable[..., object]) -> None:
+    """场景：factory 省略 timeout；预期：立即 TypeError，不会静默关闭 HTTPX 的 5 秒默认超时。"""
+
+    with pytest.raises(TypeError, match="timeout"):
+        factory(create_retry(total=0))
 
 
 def test_sync_factory_creates_independent_transport_stacks_and_pools() -> None:
     """场景：创建两个同步 Client；预期：RetryTransport、底层 transport 和连接池完全独立。"""
 
-    first = create_client(create_retry(total=0))
-    second = create_client(create_retry(total=0))
+    first = create_client(create_retry(total=0), timeout=None)
+    second = create_client(create_retry(total=0), timeout=None)
     try:
         assert first is not second
         assert isinstance(first._transport, RetryTransport)
@@ -299,8 +318,8 @@ def test_async_factory_creates_independent_transport_stacks_and_pools() -> None:
     """场景：创建两个异步 Client；预期：RetryTransport、底层 transport 和连接池完全独立。"""
 
     async def scenario() -> None:
-        first = create_async_client(create_retry(total=0))
-        second = create_async_client(create_retry(total=0))
+        first = create_async_client(create_retry(total=0), timeout=None)
+        second = create_async_client(create_retry(total=0), timeout=None)
         try:
             assert first is not second
             assert isinstance(first._transport, RetryTransport)
@@ -321,7 +340,7 @@ def test_sync_factory_wraps_injected_transport_and_client_owns_close() -> None:
 
     transport = TimeoutRecordingTransport()
 
-    with create_client(create_retry(total=0), transport=transport) as client:
+    with create_client(create_retry(total=0), transport=transport, timeout=None) as client:
         assert isinstance(client._transport, RetryTransport)
         assert client._transport._sync_transport is transport
         assert client._transport._async_transport is None
@@ -336,7 +355,7 @@ def test_async_factory_wraps_injected_transport_and_client_owns_close() -> None:
 
     async def scenario() -> AsyncTimeoutRecordingTransport:
         transport = AsyncTimeoutRecordingTransport()
-        async with create_async_client(create_retry(total=0), transport=transport) as client:
+        async with create_async_client(create_retry(total=0), transport=transport, timeout=None) as client:
             assert isinstance(client._transport, RetryTransport)
             assert client._transport._async_transport is transport
             assert client._transport._sync_transport is None
@@ -352,7 +371,7 @@ def test_sync_factory_rejects_async_or_unknown_transport(invalid_transport: obje
     """场景：同步 factory 收到异步或未知 transport；预期：在包装前给出同步类型错误。"""
 
     with pytest.raises(TypeError, match=r"httpx\.BaseTransport.*create_client"):
-        create_client(create_retry(total=0), transport=invalid_transport)  # type: ignore[arg-type]
+        create_client(create_retry(total=0), transport=invalid_transport, timeout=None)  # type: ignore[arg-type]
 
 
 @pytest.mark.parametrize("invalid_transport", [TimeoutRecordingTransport(), object()])
@@ -360,7 +379,7 @@ def test_async_factory_rejects_sync_or_unknown_transport(invalid_transport: obje
     """场景：异步 factory 收到同步或未知 transport；预期：在包装前给出异步类型错误。"""
 
     with pytest.raises(TypeError, match=r"httpx\.AsyncBaseTransport.*create_async_client"):
-        create_async_client(create_retry(total=0), transport=invalid_transport)  # type: ignore[arg-type]
+        create_async_client(create_retry(total=0), transport=invalid_transport, timeout=None)  # type: ignore[arg-type]
 
 
 def test_factories_reject_an_already_wrapped_retry_transport() -> None:
@@ -369,14 +388,14 @@ def test_factories_reject_an_already_wrapped_retry_transport() -> None:
     sync_base = TimeoutRecordingTransport()
     sync_retry_transport = RetryTransport(transport=sync_base, retry=create_retry(total=0))
     with pytest.raises(TypeError, match=r"unwrapped.*not RetryTransport"):
-        create_client(create_retry(total=0), transport=sync_retry_transport)
+        create_client(create_retry(total=0), transport=sync_retry_transport, timeout=None)
     sync_retry_transport.close()
 
     async def scenario() -> AsyncTimeoutRecordingTransport:
         async_base = AsyncTimeoutRecordingTransport()
         async_retry_transport = RetryTransport(transport=async_base, retry=create_retry(total=0))
         with pytest.raises(TypeError, match=r"unwrapped.*not RetryTransport"):
-            create_async_client(create_retry(total=0), transport=async_retry_transport)
+            create_async_client(create_retry(total=0), transport=async_retry_transport, timeout=None)
         await async_retry_transport.aclose()
         return async_base
 
@@ -449,7 +468,7 @@ def test_sync_factory_none_disables_httpx_builtin_five_second_timeout(
     recorder = TimeoutRecordingTransport()
     monkeypatch.setattr(httpx_client._httpx, "HTTPTransport", lambda: recorder)
 
-    with create_client(create_retry(total=0)) as client:
+    with create_client(create_retry(total=0), timeout=None) as client:
         client.get("http://timeout.test/unbounded")
 
     assert recorder.timeouts == [{"connect": None, "read": None, "write": None, "pool": None}]

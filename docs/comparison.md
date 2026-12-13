@@ -105,9 +105,9 @@ retry 的统一写法是 `total=0`。
 | 等待方式 | 阻塞当前线程 | sync 阻塞；async 非阻塞 | `asyncio.sleep`，非阻塞 |
 | header 能否单独触发 retry | 可对 urllib3 适用状态触发 | 不能；状态必须在 force list | 可对 urllib3 适用状态触发 |
 | 适用的额外状态 | `413/429/503` | 无额外状态 | `413/429/503` |
-| 无效 header | Requests `InvalidHeader` | warning 后退回 backoff | urllib3 `InvalidHeader` |
-| 默认等待上限 | `retry_after_max=21600s` | `max_backoff_wait=120s` | `retry_after_max=21600s` |
-| helper jitter | urllib3 默认 0 附加秒数 | 固定比例 0 | urllib3 默认 0 附加秒数 |
+| 无效 header | Requests `InvalidHeader` | warning 后退回 backoff | 退回 backoff |
+| helper 等待上限 | `retry_after_max=60s` | `max_backoff_wait=60s` | `retry_after_max=60s` |
+| helper jitter | 附加 0~0.5 秒 | 比例 1.0（full jitter） | 附加 0~0.5 秒 |
 
 两种 Retry 的 jitter 含义也不同：urllib3 `backoff_jitter` 是附加的随机秒数；
 httpx-retries 0.4.6 的 `backoff_jitter` 是 `0..1` 的比例。
@@ -140,13 +140,14 @@ redirect 上限和异常。
 
 | factory 参数 | Requests | HTTPX | aiohttp |
 |---|---|---|---|
-| 省略 / `None` | 不设置 connect/read timeout | 明确关闭 HTTPX 原生 5 秒 timeout | 明确关闭 aiohttp 原生 5 分钟/30 秒 timeout |
+| 省略 | `TypeError`（必填） | `TypeError`（必填） | `TypeError`（必填） |
+| 显式 `None` | 不设置 connect/read timeout | 关闭 HTTPX 原生 5 秒 timeout | 关闭 aiohttp 原生 5 分钟/30 秒 timeout |
 | `timeout=5` | connect/read 都为 5 秒 | connect/read/write/pool 都为 5 秒 | connect/sock_connect/sock_read 为 5 秒；total=None |
 | `timeout=(3, 20)` | connect=3、read=20 | connect=3、read=20；write/pool=None | connect/sock_connect=3、sock_read=20；total=None |
 | 原生高级类型 | urllib3/Requests 支持的原生值 | `httpx.Timeout` | `aiohttp.ClientTimeout` |
 
-factory 的 `timeout=None` 都是为了避免底层客户端各自不同的隐藏默认值。生产环境
-通常应显式配置 timeout。
+三个 factory 的 `timeout` 都是必填参数：漏传立即报错，不会静默得到无限等待。
+显式 `None` 表示调用方确认不要任何 timeout。生产环境应传具体数值。
 
 aiohttp factory 的 Requests 风格数字/tuple 只接受有限且大于 0 的非 bool 数值；
 需要 aiohttp 自身的特殊 timeout 值时应传原生 `ClientTimeout`。HTTPX factory 会将
@@ -183,8 +184,7 @@ aiohttp factory 的 `(connect, read)` tuple 只适用于创建 Session，不能�
 
 HTTPX Retry 没有 `raise_on_status`，状态耗尽总是返回最后一个 Response。aiohttp
 middleware 只在内部把异常映射到 urllib3 分类；耗尽后重新抛原始 aiohttp 异常。
-aiohttp 的无效 `Retry-After` 是少数例外，会暴露
-`urllib3.exceptions.InvalidHeader`。
+aiohttp 遇到无效 `Retry-After` 时退回指数退避，不会暴露 urllib3 异常。
 
 业务层应只在所有内部 attempts 结束后记录一次最终失败，再按各后端原生异常转换
 业务异常。不要编写一个同时捕获三套异常的通用函数；应在各业务客户端边界分别处理。
@@ -229,7 +229,8 @@ Client，不能在多个 factory 之间复用。默认 HTTPX RetryTransport 也�
 aiohttp 还有一个容易忽略的原生规则：单次请求传入 `middlewares=` 会**替换**
 Session 的 middleware 列表，不是追加。`middlewares=()` 或任何不包含本项目 retry
 middleware 的列表都会绕过 retry。由于 retry middleware 是私有实现，普通 APP
-应省略这个单次参数。
+应省略这个单次参数。`create_session()` 本身拒绝 `middlewares=`，其他
+`aiohttp.ClientSession` 参数（`base_url`、`headers`、`connector` 等）会原样透传。
 
 ## 11. 迁移检查清单
 
@@ -248,7 +249,7 @@ middleware 的列表都会绕过 retry。由于 retry middleware 是私有实现
 - Retry 参数基本可复用，connect/read/status 分类仍然存在。
 - 单次 timeout tuple 不能照搬；改用 `aiohttp.ClientTimeout`。
 - 需要总 deadline 时明确设置 `ClientTimeout(total=...)`。
-- 异常映射改为 aiohttp 类型，并考虑 policy `InvalidHeader`。
+- 异常映射改为 aiohttp 类型；无效 `Retry-After` 在 aiohttp 中退回 backoff，不再抛异常。
 - 不要传 request-level `middlewares` 覆盖 Session retry。
 
 在任何后端中，都应重新验证：实际发送次数、非幂等写操作、body replay、redirect

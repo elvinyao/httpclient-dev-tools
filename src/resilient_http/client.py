@@ -18,6 +18,9 @@ from ._timeout import validate_timeout_value
 
 _DEFAULT_ALLOWED_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
 _DEFAULT_STATUS_FORCELIST = frozenset({429, 500, 502, 503, 504})
+_DEFAULT_BACKOFF_MAX = 30.0
+_DEFAULT_BACKOFF_JITTER = 0.5
+_DEFAULT_RETRY_AFTER_MAX = 60
 _TIMEOUT_UNSET = object()
 _Timeout = Union[float, tuple[Optional[float], Optional[float]]]
 
@@ -124,6 +127,9 @@ def create_retry(
     allowed_methods: Optional[Collection[str]] = _DEFAULT_ALLOWED_METHODS,
     status_forcelist: Optional[Collection[int]] = _DEFAULT_STATUS_FORCELIST,
     backoff_factor: float = 0.5,
+    backoff_max: float = _DEFAULT_BACKOFF_MAX,
+    backoff_jitter: float = _DEFAULT_BACKOFF_JITTER,
+    retry_after_max: int = _DEFAULT_RETRY_AFTER_MAX,
     raise_on_status: bool = False,
 ) -> Retry:
     """Return a conservative ``urllib3.util.Retry`` policy for common API calls.
@@ -131,8 +137,7 @@ def create_retry(
     The same policy object is used by the Requests and aiohttp backends.
     ``redirect=0`` and ``respect_retry_after_header=True`` are always set:
     redirects stay the client's responsibility, and server back-pressure is
-    honored. Build ``Retry`` directly for anything not covered here, such as
-    ``backoff_max``, ``backoff_jitter`` or ``retry_after_max``.
+    honored. Build ``Retry`` directly for anything not covered here.
 
     Args:
         total: Retries allowed after the first attempt; ``total=3`` sends at
@@ -154,6 +159,15 @@ def create_retry(
         backoff_factor: Exponential backoff scale. urllib3 waits roughly
             ``backoff_factor * 2 ** (consecutive_errors - 1)`` seconds and does
             not sleep before the first retry.
+        backoff_max: Upper bound in seconds for one exponential backoff
+            sleep. Defaults to ``30``.
+        backoff_jitter: Random extra seconds, between ``0`` and this value,
+            added to every non-zero backoff so that many clients do not retry
+            in lockstep. Defaults to ``0.5``; ``0`` disables jitter.
+        retry_after_max: Upper bound in seconds for a server ``Retry-After``
+            wait. Larger values are cut down to this bound. Defaults to ``60``
+            instead of urllib3's six hours, so one upstream header cannot block
+            a worker for hours. A cut-down wait may hit the same limit again.
         raise_on_status: When status retries are exhausted, raise instead of
             returning the final response. Defaults to ``False`` so callers can
             use ``response.raise_for_status()``.
@@ -176,6 +190,9 @@ def create_retry(
         allowed_methods=_normalize_allowed_methods(allowed_methods),
         status_forcelist=status_forcelist,
         backoff_factor=backoff_factor,
+        backoff_max=backoff_max,
+        backoff_jitter=backoff_jitter,
+        retry_after_max=retry_after_max,
         raise_on_status=raise_on_status,
         respect_retry_after_header=True,
     )
@@ -196,7 +213,7 @@ def _validate_session_timeout(timeout: object) -> None:
 def create_session(
     retry: Retry,
     *,
-    timeout: Optional[_Timeout] = None,
+    timeout: Optional[_Timeout],
 ) -> requests.Session:
     """Return a new ``requests.Session`` with ``retry`` mounted for HTTP(S).
 
@@ -207,10 +224,11 @@ def create_session(
     Args:
         retry: The ``urllib3.util.Retry`` policy, typically from
             :func:`create_retry`. Required: there is no hidden default policy.
-        timeout: Optional default for requests that omit ``timeout``. Accepts a
-            number, or a ``(connect, read)`` tuple whose items may be ``None``.
-            It applies to each physical attempt and is not a total deadline.
-            ``None`` (the default) sets no timeout, exactly like Requests; a
+        timeout: Required default for requests that omit ``timeout``. Accepts
+            a number, or a ``(connect, read)`` tuple whose items may be
+            ``None``. It applies to each physical attempt and is not a total
+            deadline. There is no default value: pass ``timeout=None``
+            explicitly to send without a timeout, exactly like Requests. A
             per-request ``timeout=None`` disables the default for that call.
 
     Returns:

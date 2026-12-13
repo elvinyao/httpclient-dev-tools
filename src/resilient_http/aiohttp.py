@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from typing import Any, Optional, Union, cast
 
 import aiohttp
-from urllib3.exceptions import ConnectTimeoutError, HTTPError, MaxRetryError, ProtocolError
+from urllib3.exceptions import ConnectTimeoutError, HTTPError, InvalidHeader, MaxRetryError, ProtocolError
 from urllib3.util import Retry
 
 from ._timeout import validate_timeout_value
@@ -23,6 +23,9 @@ from .client import create_retry
 _TimeoutPair = tuple[Optional[float], Optional[float]]
 _Timeout = Union[float, _TimeoutPair, aiohttp.ClientTimeout]
 _Handler = Callable[[aiohttp.ClientRequest], Awaitable[aiohttp.ClientResponse]]
+
+# ClientSession arguments that the factory itself controls.
+_RESERVED_SESSION_KWARGS = frozenset({"middlewares"})
 
 
 @dataclass(frozen=True)
@@ -112,10 +115,18 @@ def _increment_for_response(
 
 
 def _retry_delay(retry: Retry, response: Optional[_RetryResponse] = None) -> float:
-    """Compute Retry-After or exponential backoff without blocking the loop."""
+    """Compute Retry-After or exponential backoff without blocking the loop.
+
+    A ``Retry-After`` value urllib3 cannot parse (for example ``"1.5"``) is
+    treated as absent, so the wait falls back to exponential backoff and no
+    urllib3 exception reaches callers that catch ``aiohttp.ClientError``.
+    """
 
     if retry.respect_retry_after_header and response is not None:
-        retry_after = retry.get_retry_after(cast(Any, response))
+        try:
+            retry_after = retry.get_retry_after(cast(Any, response))
+        except InvalidHeader:
+            retry_after = None
         if retry_after:
             return retry_after
     return retry.get_backoff_time()
@@ -263,7 +274,8 @@ def _require_retry_connection_switch() -> None:
 def create_session(
     retry: Retry,
     *,
-    timeout: Optional[_Timeout] = None,
+    timeout: Optional[_Timeout],
+    **session_kwargs: Any,
 ) -> aiohttp.ClientSession:
     """Return a native ``aiohttp.ClientSession`` with async urllib3 retries.
 
@@ -274,19 +286,26 @@ def create_session(
     Args:
         retry: The ``urllib3.util.Retry`` policy, typically from
             :func:`create_retry`.
-        timeout: Optional default timeout. Accepts a number, a ``(connect, read)``
-            tuple, or a native ``aiohttp.ClientTimeout``. Numbers and tuples set
-            ``total=None`` so that no hidden overall deadline is imposed,
-            matching Requests. Pass native ``aiohttp.ClientTimeout(total=...)``
-            if a strict cumulative deadline is desired. ``None`` (the default)
-            disables aiohttp's 5-minute default timeout.
+        timeout: Required default timeout. Accepts a number, a
+            ``(connect, read)`` tuple, or a native ``aiohttp.ClientTimeout``.
+            Numbers and tuples set ``total=None`` so that no hidden overall
+            deadline is imposed, matching Requests. Pass native
+            ``aiohttp.ClientTimeout(total=...)`` if a strict cumulative deadline
+            is desired. There is no default value: an explicit ``timeout=None``
+            disables every limit, including aiohttp's 5-minute default.
+        **session_kwargs: Other native ``aiohttp.ClientSession`` arguments,
+            passed through unchanged, such as ``base_url``, ``headers``,
+            ``connector``, ``trust_env`` or ``trace_configs``. ``timeout`` and
+            ``middlewares`` are controlled by the factory and are rejected
+            here.
 
     Returns:
         A native ``aiohttp.ClientSession``.
 
     Raises:
-        TypeError: If ``retry`` is not a ``urllib3.util.Retry``, or ``timeout``
-            has an unsupported type or tuple length.
+        TypeError: If ``retry`` is not a ``urllib3.util.Retry``, ``timeout``
+            has an unsupported type or tuple length, or ``session_kwargs``
+            contains ``middlewares``.
         ValueError: If a timeout number is zero, negative, NaN, or infinite.
         RuntimeError: If the installed aiohttp version no longer supports the
             internal connection retry switch required to enforce exact budgets.
@@ -295,11 +314,18 @@ def create_session(
     if not isinstance(retry, Retry):
         raise TypeError("retry must be an urllib3.util.Retry")
 
+    reserved = _RESERVED_SESSION_KWARGS.intersection(session_kwargs)
+    if reserved:
+        names = ", ".join(sorted(reserved))
+        raise TypeError(f"create_session() controls {names}; it cannot be passed as a ClientSession argument")
+
     _require_retry_connection_switch()
+    client_timeout = _create_timeout(timeout)
 
     session = aiohttp.ClientSession(
-        timeout=_create_timeout(timeout),
+        timeout=client_timeout,
         middlewares=(_RetryMiddleware(retry),),
+        **session_kwargs,
     )
 
     # aiohttp performs an additional transparent retry for selected failures

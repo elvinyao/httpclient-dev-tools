@@ -243,7 +243,7 @@ def make_retry(
 def create_test_session(retry: Retry) -> requests.Session:
     """创建受测 Session 并禁用环境代理，保证 CI 的 HTTP_PROXY 不会改变异常分类。"""
 
-    session = create_session(retry)
+    session = create_session(retry, timeout=None)
     session.trust_env = False
     return session
 
@@ -350,6 +350,9 @@ def test_create_retry_builds_documented_default_policy() -> None:
     assert retry.allowed_methods == frozenset({"GET", "HEAD", "OPTIONS"})
     assert retry.status_forcelist == frozenset({429, 500, 502, 503, 504})
     assert retry.backoff_factor == 0.5
+    assert retry.backoff_max == 30.0
+    assert retry.backoff_jitter == 0.5
+    assert retry.retry_after_max == 60
     assert retry.raise_on_status is False
     assert retry.respect_retry_after_header is True
     assert retry.history == ()
@@ -367,6 +370,9 @@ def test_create_retry_accepts_every_supported_policy_override() -> None:
         allowed_methods=frozenset({"POST"}),
         status_forcelist=frozenset({418}),
         backoff_factor=1.25,
+        backoff_max=10.0,
+        backoff_jitter=0.0,
+        retry_after_max=5,
         raise_on_status=True,
     )
 
@@ -380,6 +386,9 @@ def test_create_retry_accepts_every_supported_policy_override() -> None:
     assert retry.allowed_methods == frozenset({"POST"})
     assert retry.status_forcelist == frozenset({418})
     assert retry.backoff_factor == 1.25
+    assert retry.backoff_max == 10.0
+    assert retry.backoff_jitter == 0.0
+    assert retry.retry_after_max == 5
     assert retry.raise_on_status is True
     assert retry.respect_retry_after_header is True
 
@@ -446,7 +455,7 @@ def test_create_session_rejects_non_retry_values(invalid_retry: object) -> None:
     """场景：调用方传入非 urllib3 Retry；预期：factory 立即报 TypeError，不创建半配置 Session。"""
 
     with pytest.raises(TypeError, match=r"urllib3\.util\.Retry"):
-        create_session(invalid_retry)  # type: ignore[arg-type]
+        create_session(invalid_retry, timeout=None)  # type: ignore[arg-type]
 
 
 @pytest.mark.parametrize("style", ["get", "post", "send"], ids=["get", "post", "direct-send"])
@@ -585,12 +594,18 @@ def test_effective_default_timeout_is_preserved_across_redirect_hops(
     ]
 
 
-@pytest.mark.parametrize("explicit_none", [False, True], ids=["omitted", "explicit-none"])
-def test_create_session_without_default_timeout_returns_native_session(explicit_none: bool) -> None:
-    """场景：factory 省略 timeout 或显式传 None；预期：返回普通 requests.Session，不引入私有 timeout 行为。"""
+def test_create_session_requires_timeout_argument() -> None:
+    """场景：factory 省略 timeout；预期：立即 TypeError，不会静默创建无限等待的 Session。"""
+
+    with pytest.raises(TypeError, match="timeout"):
+        create_session(Retry(total=0))  # type: ignore[call-arg]
+
+
+def test_create_session_without_default_timeout_returns_native_session() -> None:
+    """场景：factory 显式传 timeout=None；预期：返回普通 requests.Session，不引入私有 timeout 行为。"""
 
     retry = Retry(total=0)
-    session = create_session(retry, timeout=None) if explicit_none else create_session(retry)
+    session = create_session(retry, timeout=None)
 
     try:
         assert type(session) is requests.Session
@@ -604,7 +619,7 @@ def test_create_session_without_default_timeout_returns_native_session(explicit_
 def test_native_session_without_default_timeout_preserves_requests_none(style: str) -> None:
     """场景：未配置 factory timeout 并省略单次值；预期：GET、POST 与 send 都保持 Requests 原生 None。"""
 
-    with create_session(Retry(total=0)) as session:
+    with create_session(Retry(total=0), timeout=None) as session:
         session.trust_env = False
         recorder = mount_timeout_recorder(session)
         response = issue_timeout_probe(session, style)
@@ -693,6 +708,28 @@ def test_retry_after_header_can_trigger_retry_without_status_forcelist(
     assert response.status_code == 200
     assert request_methods(server) == ["GET", "GET"]
     assert sleep_calls == [1]
+
+
+def test_large_retry_after_is_cut_to_helper_default_cap(
+    monkeypatch: pytest.MonkeyPatch,
+    server_factory: ServerFactory,
+) -> None:
+    """场景：上游返回 Retry-After: 3600；预期：helper 默认把等待截到 60 秒，而不是 urllib3 的 6 小时。"""
+
+    sleep_calls: list[float] = []
+    monkeypatch.setattr("urllib3.util.retry.time.sleep", sleep_calls.append)
+    server = server_factory(
+        [
+            ResponseSpec(status=429, headers=(("Retry-After", "3600"),)),
+            ResponseSpec(status=200, body=b"ok"),
+        ]
+    )
+
+    with create_session(create_retry(total=1), timeout=1) as session:
+        response = session.get(server.url)
+
+    assert response.status_code == 200
+    assert sleep_calls == [60]
 
 
 def test_retry_after_header_is_ignored_when_support_is_disabled(

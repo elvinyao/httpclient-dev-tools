@@ -1,6 +1,6 @@
 # Requests 后端详细使用指南
 
-本文面向使用 `resilient-http-client` Requests 后端的开发者，说明 0.4.0 版本的
+本文面向使用 `resilient-http-client` Requests 后端的开发者，说明 0.5.0 版本的
 配置方式、实际重试语义、timeout、异常处理和生产环境注意事项。
 
 其他后端请参阅 [HTTPX 使用指南](httpx.md)、[aiohttp 使用指南](aiohttp.md)和
@@ -27,16 +27,16 @@ Requests 后端不负责 base URL、业务异常、日志、限流、总 deadlin
 
 ## 2. 安装
 
-使用 uv：
+本项目没有发布到 PyPI，用 uv 从 GitHub 安装，并固定到 tag 或 commit：
 
 ```bash
-uv add resilient-http-client
+uv add 'resilient-http-client @ git+https://github.com/elvinyao/httpclient-dev-tools@<tag-or-commit>'
 ```
 
-如果正在本地联调尚未发布的源码，可以从业务项目中添加本地路径：
+如果正在本地联调源码，可以从业务项目中添加本地路径：
 
 ```bash
-uv add --editable /path/to/namagi-dev-tools
+uv add --editable /path/to/httpclient-dev-tools
 ```
 
 支持 Python 3.9 及以上版本。
@@ -87,6 +87,9 @@ retry = create_retry(
     allowed_methods=frozenset({"GET", "HEAD", "OPTIONS"}),
     status_forcelist=frozenset({429, 500, 502, 503, 504}),
     backoff_factor=0.5,
+    backoff_max=30.0,
+    backoff_jitter=0.5,
+    retry_after_max=60,
     raise_on_status=False,
 )
 ```
@@ -110,6 +113,9 @@ respect_retry_after_header = True
 | `allowed_methods` | `GET/HEAD/OPTIONS` | 允许进行状态和 read retry 的 HTTP 方法 |
 | `status_forcelist` | `429/500/502/503/504` | 在方法允许时触发状态重试的状态码 |
 | `backoff_factor` | `0.5` | 指数退避的缩放系数 |
+| `backoff_max` | `30.0` | 单次指数退避等待的上限（秒） |
+| `backoff_jitter` | `0.5` | 每次非零退避额外加上 0 到该值之间的随机秒数；`0` 关闭 jitter |
+| `retry_after_max` | `60` | 单次 `Retry-After` 等待的上限（秒），超过的值会被截到这个上限 |
 | `raise_on_status` | `False` | 状态重试耗尽时返回最终 Response，而不是直接抛 `RetryError` |
 
 `connect=None`、`read=None`、`status=None` 表示没有额外设置该分类的独立上限，
@@ -187,11 +193,10 @@ backoff_factor * 2 ** (连续错误次数 - 1)
 ```
 
 第一次 retry 通常不等待。使用默认 `backoff_factor=0.5` 且连续重试 3 次时，
-典型 sleep 序列是约 `0s、1s、2s`。实际请求耗时还包括 DNS、建连、发送、读取和
-服务端响应时间。
-
-大量实例同时访问同一服务时，建议用原生 Retry 增加 jitter，避免所有实例在相同
-时间再次发起请求。
+sleep 序列约为 `0s、1~1.5s、2~2.5s`：helper 默认 `backoff_jitter=0.5`，在每次
+非零退避上加 0 到 0.5 秒随机值，避免大量实例在同一时刻一起重试。传
+`backoff_jitter=0` 可得到固定的 `0s、1s、2s`。实际请求耗时还包括 DNS、建连、
+发送、读取和服务端响应时间。
 
 ### 4.4 `Retry-After`
 
@@ -203,13 +208,15 @@ backoff_factor * 2 ** (连续错误次数 - 1)
 - 带有有效 `Retry-After` 的 `413`、`429`、`503` 可能触发重试；因此即使默认
   `status_forcelist` 没有 `413`，带该 header 的 413 仍可能重试。
 - `Retry-After` 等待不受 connect/read timeout 限制。
-- 在当前 urllib3 依赖范围内，原生 `retry_after_max` 默认可接受最长 21600 秒，
-  即 6 小时。
+- helper 默认 `retry_after_max=60`：上游返回 `Retry-After: 3600` 时只等 60 秒
+  再试，截断不抛异常。原生 urllib3 Retry 的默认上限是 21600 秒（6 小时），
+  直接创建 Retry 时要自己设置。截断后的重试可能再次收到 429，这时按普通状态
+  重试规则处理，用完次数后返回最后的 Response。
 - 无法解析的 `Retry-After` 不会被忽略，而会由 Requests 抛出原生
   `requests.exceptions.InvalidHeader`。
 
-如果业务不能接受服务端指定的长等待，应直接创建原生 Retry，设置更小的
-`retry_after_max`，或关闭 `respect_retry_after_header`；如果需要严格控制一次
+如果业务连 60 秒也不能接受，可以传更小的 `retry_after_max`，或直接创建原生
+Retry 关闭 `respect_retry_after_header`；如果需要严格控制一次
 业务调用的总耗时，还必须在更高层实现总 deadline。
 
 ## 5. 常见 Retry 配置
@@ -256,8 +263,8 @@ key。
 
 ### 5.4 使用原生 Retry 高级参数
 
-helper 有意只覆盖常用参数。需要 backoff 上限、jitter 或 Retry-After 控制时，
-直接使用公开导出的原生 Retry：
+helper 有意只覆盖常用参数。需要 helper 没有开放的参数时，直接使用公开导出的
+原生 Retry：
 
 ```python
 from resilient_http import Retry, create_session
@@ -294,9 +301,12 @@ with create_session(retry, timeout=(3, 20)) as session:
 def create_session(
     retry: Retry,
     *,
-    timeout: Optional[Union[float, tuple[Optional[float], Optional[float]]]] = None,
+    timeout: Optional[Union[float, tuple[Optional[float], Optional[float]]]],
 ) -> requests.Session: ...
 ```
+
+`timeout` 没有默认值，必须显式传入；漏传会立即抛 `TypeError`，而不是静默创建
+一个可能无限等待的 Session。确实不需要 timeout 时写 `timeout=None`。
 
 每次调用都会创建：
 
@@ -308,14 +318,14 @@ def create_session(
 连接池。关闭第一个 Session 不会影响第二个：
 
 ```python
-first = create_session(retry)
-second = create_session(retry)
+first = create_session(retry, timeout=(3, 20))
+second = create_session(retry, timeout=(3, 20))
 
 assert first is not second
 
 first.close()
 try:
-    response = second.get(url, timeout=(3, 20))
+    response = second.get(url)
 finally:
     second.close()
 ```
@@ -364,7 +374,7 @@ with create_session(create_retry(), timeout=(3, 20)) as session:
 
 | Session 创建方式 | 单次请求写法 | 最终行为 |
 |---|---|---|
-| `create_session(retry)` | 省略 `timeout` | Requests 不设置 connect/read timeout，可能无限等待 |
+| `create_session(retry)` | — | `TypeError`：factory 的 `timeout` 是必填参数 |
 | `create_session(retry, timeout=None)` | 省略 `timeout` | Requests 不设置 connect/read timeout，可能无限等待 |
 | `create_session(retry, timeout=(3, 20))` | 省略 `timeout` | 使用 `(3, 20)` |
 | 同上 | `timeout=5` | 本次 connect/read 均使用 5 秒 |
@@ -479,16 +489,11 @@ class SystemApiError(Exception):
     pass
 
 
-def get_user(user_id: str) -> dict:
-    retry = create_retry()
-
+def get_user(session: requests.Session, user_id: str) -> dict:
     try:
-        with create_session(retry, timeout=(3, 20)) as session:
-            response = session.get(
-                f"https://api.example.com/v1/users/{user_id}",
-            )
-            response.raise_for_status()
-            return response.json()
+        response = session.get(f"https://api.example.com/v1/users/{user_id}")
+        response.raise_for_status()
+        return response.json()
     except requests.HTTPError as error:
         status = error.response.status_code if error.response is not None else None
 
@@ -516,6 +521,10 @@ def get_user(user_id: str) -> dict:
         logger.error("Unexpected HTTP client error", exc_info=True)
         raise SystemApiError("HTTP request failed") from error
 ```
+
+`get_user()` 接收调用方传入的 Session，而不是每次自己创建：在 worker 或请求批次
+开始时 `with create_session(create_retry(), timeout=(3, 20)) as session:` 创建一次，
+多次调用复用同一个连接池；每次调用都新建 Session 会反复做 TCP 和 TLS 握手。
 
 这段代码只在所有内部 retries 结束后记录一次最终失败，避免每次 attempt 都产生一
 条业务告警。日志中不应直接写入完整 URL query、Authorization/Cookie header、请求
@@ -607,9 +616,19 @@ with create_session(create_retry(), timeout=(3, 20)) as session:
     response.raise_for_status()
 ```
 
-本项目使用 `HTTPAdapter` 的原生连接池默认值。如果必须配置 pool size、blocking、
-自定义 TLS 或专用 Adapter，直接使用 Requests Session/Adapter API 会更清楚；
-此时不必继续扩展这个最小 factory。
+本项目使用 `HTTPAdapter` 的原生连接池默认值（每个 host 最多 10 个连接）。多线程
+服务需要更大的连接池时，用同一个 Retry 重新 mount 一个 Adapter 即可，factory 的
+timeout 默认值不受影响：
+
+```python
+from requests.adapters import HTTPAdapter
+
+retry = create_retry()
+with create_session(retry, timeout=(3, 20)) as session:
+    adapter = HTTPAdapter(max_retries=retry, pool_connections=20, pool_maxsize=50)
+    session.mount("http://", adapter)
+    session.mount("https://", adapter)
+```
 
 ## 13. 生产环境检查清单
 

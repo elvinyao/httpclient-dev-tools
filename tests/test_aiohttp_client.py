@@ -10,7 +10,6 @@ from typing import Any, Optional, TypeVar, cast
 import aiohttp
 import pytest
 from aiohttp import web
-from urllib3.exceptions import InvalidHeader
 
 import resilient_http.aiohttp as aiohttp_client
 from resilient_http import Retry, create_retry
@@ -166,8 +165,8 @@ def test_factory_returns_independent_native_sessions_and_connectors() -> None:
     """场景：连续创建两个 aiohttp Session；预期：均为原生类型且连接池、关闭状态完全独立。"""
 
     async def scenario() -> None:
-        first = aiohttp_client.create_session(create_retry(total=0))
-        second = aiohttp_client.create_session(create_retry(total=0))
+        first = aiohttp_client.create_session(create_retry(total=0), timeout=None)
+        second = aiohttp_client.create_session(create_retry(total=0), timeout=None)
         try:
             assert type(first) is aiohttp.ClientSession
             assert type(second) is aiohttp.ClientSession
@@ -191,7 +190,7 @@ def test_factory_rejects_non_retry_values(invalid_retry: object) -> None:
     """场景：传入非 urllib3 Retry；预期：在创建资源前立即给出清楚的 TypeError。"""
 
     with pytest.raises(TypeError, match=r"urllib3\.util\.Retry"):
-        aiohttp_client.create_session(cast("Any", invalid_retry))
+        aiohttp_client.create_session(cast("Any", invalid_retry), timeout=None)
 
 
 def test_factory_guards_the_private_aiohttp_retry_connection_switch(
@@ -203,14 +202,14 @@ def test_factory_guards_the_private_aiohttp_retry_connection_switch(
     monkeypatch.setattr(aiohttp.ClientSession, "ATTRS", attrs)
 
     with pytest.raises(RuntimeError, match=r"ClientSession\._retry_connection"):
-        aiohttp_client.create_session(create_retry(total=0))
+        aiohttp_client.create_session(create_retry(total=0), timeout=None)
 
 
 def test_timeout_none_disables_aiohttp_native_total_timeout() -> None:
     """场景：省略 factory timeout；预期：与 Requests 一样不设置隐藏的总 timeout。"""
 
     async def scenario() -> None:
-        async with aiohttp_client.create_session(create_retry(total=0)) as session:
+        async with aiohttp_client.create_session(create_retry(total=0), timeout=None) as session:
             assert session.timeout.total is None
             assert session.timeout.connect is None
             assert session.timeout.sock_connect is None
@@ -510,20 +509,64 @@ def test_retry_after_can_trigger_retry_without_status_forcelist() -> None:
     run(scenario())
 
 
-def test_invalid_retry_after_releases_response_and_raises_policy_error() -> None:
-    """场景：Retry-After 无法解析；预期：沿用 Retry 的 InvalidHeader，且不发第二次请求。"""
+@pytest.mark.parametrize("value", ["not-a-date", "1.5"])
+def test_invalid_retry_after_falls_back_to_backoff(monkeypatch: pytest.MonkeyPatch, value: str) -> None:
+    """场景：Retry-After 无法解析；预期：当作没有该 header 走指数退避，urllib3 异常不泄漏给调用方。"""
+
+    delays: list[float] = []
+
+    async def fake_sleep(delay: float) -> None:
+        delays.append(delay)
 
     async def scenario() -> None:
-        responses = [ResponseSpec(429, headers={"Retry-After": "not-a-date"})]
+        responses = [ResponseSpec(429, headers={"Retry-After": value}), ResponseSpec(200)]
         async with ScriptedServer(responses) as server:
-            retry = create_retry(total=1, status=1, status_forcelist=())
+            retry = create_retry(total=1, status=1)
             async with aiohttp_client.create_session(retry, timeout=1) as session:
-                with pytest.raises(InvalidHeader):
-                    await session.get(server.url)
+                async with session.get(server.url) as response:
+                    assert response.status == 200
 
-            assert len(server.requests) == 1
+            assert len(server.requests) == 2
+
+    monkeypatch.setattr(aiohttp_client.asyncio, "sleep", fake_sleep)
+    run(scenario())
+    # The first retry has no backoff, so nothing waits on the bad header.
+    assert all(delay == 0 for delay in delays)
+
+
+def test_create_session_requires_timeout_argument() -> None:
+    """场景：factory 省略 timeout；预期：立即 TypeError，不会静默关闭 aiohttp 的默认超时。"""
+
+    with pytest.raises(TypeError, match="timeout"):
+        aiohttp_client.create_session(create_retry(total=0))  # type: ignore[call-arg]
+
+
+def test_native_client_session_arguments_are_passed_through() -> None:
+    """场景：传入 base_url/headers 等原生 ClientSession 参数；预期：原样生效，retry middleware 仍在。"""
+
+    async def scenario() -> None:
+        async with ScriptedServer([ResponseSpec(503), ResponseSpec(200)]) as server:
+            retry = create_retry(total=1, status=1, backoff_factor=0)
+            async with aiohttp_client.create_session(
+                retry,
+                timeout=1,
+                base_url=server.url.rstrip("/") + "/",
+                headers={"X-Test": "yes"},
+            ) as session:
+                assert session.headers["X-Test"] == "yes"
+                async with session.get("resource") as response:
+                    assert response.status == 200
+
+            assert len(server.requests) == 2
 
     run(scenario())
+
+
+def test_middlewares_argument_is_rejected() -> None:
+    """场景：通过 factory 传 middlewares；预期：TypeError，避免悄悄替换掉 retry middleware。"""
+
+    with pytest.raises(TypeError, match="middlewares"):
+        aiohttp_client.create_session(create_retry(total=0), timeout=None, middlewares=())
 
 
 def test_connect_retry_ignores_allowed_methods_and_preserves_exception() -> None:
@@ -582,10 +625,27 @@ def test_backoff_uses_asyncio_sleep(monkeypatch: pytest.MonkeyPatch) -> None:
 
     monkeypatch.setattr(aiohttp_client.asyncio, "sleep", fake_sleep)
     error = aiohttp.ServerDisconnectedError("synthetic disconnect")
-    retry = create_retry(total=2, read=2, backoff_factor=0.5)
+    retry = create_retry(total=2, read=2, backoff_factor=0.5, backoff_jitter=0)
 
     assert run(invoke_failing_middleware(retry, error)) == 3
     assert delays == [1.0]
+
+
+def test_backoff_jitter_is_added_by_default(monkeypatch: pytest.MonkeyPatch) -> None:
+    """场景：默认 helper 的第二次退避；预期：在 1 秒基础上加 0 到 0.5 秒随机抖动。"""
+
+    delays: list[float] = []
+
+    async def fake_sleep(delay: float) -> None:
+        delays.append(delay)
+
+    monkeypatch.setattr(aiohttp_client.asyncio, "sleep", fake_sleep)
+    error = aiohttp.ServerDisconnectedError("synthetic disconnect")
+    retry = create_retry(total=2, read=2, backoff_factor=0.5)
+
+    assert run(invoke_failing_middleware(retry, error)) == 3
+    assert len(delays) == 1
+    assert 1.0 <= delays[0] <= 1.5
 
 
 def test_each_logical_request_has_an_independent_retry_history() -> None:

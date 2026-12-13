@@ -1,6 +1,6 @@
 # aiohttp 后端详细使用指南
 
-aiohttp 后端返回原生 `aiohttp.ClientSession`，通过 aiohttp 3.13 client middleware
+aiohttp 后端返回原生 `aiohttp.ClientSession`，通过 aiohttp（3.12 及以上）client middleware
 执行异步 retry。策略继续使用根包相同的 `urllib3.util.Retry`，因此常用参数、分类
 预算和 Requests 后端保持一致；实际 I/O、Response、异常和 redirect 则保留
 aiohttp 原生行为。
@@ -34,23 +34,31 @@ import aiohttp
 from resilient_http.aiohttp import create_retry, create_session
 
 
-async def get_user(user_id: str) -> dict:
-    retry = create_retry()
-
+async def get_user(session: aiohttp.ClientSession, user_id: str) -> dict:
     try:
-        async with create_session(
-            retry,
-            timeout=(3, 20),
-        ) as session:
-            async with session.get(
-                f"https://api.example.com/v1/users/{user_id}",
-            ) as response:
-                response.raise_for_status()
-                return await response.json()
+        async with session.get(f"v1/users/{user_id}") as response:
+            response.raise_for_status()
+            return await response.json()
     except aiohttp.ClientError:
         # 这里看到的是内部 retries 结束后的最终 aiohttp 异常。
         raise
+
+
+async def main() -> None:
+    # 应用启动时创建一次，所有调用复用同一个 Session 和连接池；退出时关闭。
+    async with create_session(
+        create_retry(),
+        timeout=(3, 20),
+        base_url="https://api.example.com/",
+        headers={"User-Agent": "my-service/1.0"},
+    ) as session:
+        first = await get_user(session, "123")
+        second = await get_user(session, "456")
 ```
+
+除 `timeout` 和 `middlewares` 外，`create_session()` 会把其他关键字参数原样交给
+`aiohttp.ClientSession`，例如 `base_url`、`headers`、`connector`、`trust_env`、
+`trace_configs`。`middlewares` 会被拒绝，因为它会替换掉 retry middleware。
 
 退避通过 `asyncio.sleep()` 完成，不阻塞事件循环。取消当前 task 会正常中断等待；
 middleware 不吞掉取消异常。
@@ -153,8 +161,9 @@ async with create_session(create_retry(), timeout=(3, 20)) as session:
 ### 4.1 指数退避
 
 aiohttp 使用 urllib3 计算等待时间，再通过 `asyncio.sleep()` 异步等待。默认
-`backoff_factor=0.5` 且连续 retry 3 次时，典型 sleep 序列约为 `0s、1s、2s`。
-高级需求可以直接创建原生 Retry，配置 `backoff_max`、`backoff_jitter` 等参数。
+`backoff_factor=0.5`、`backoff_jitter=0.5` 且连续 retry 3 次时，sleep 序列约为
+`0s、1~1.5s、2~2.5s`；传 `backoff_jitter=0` 得到固定的 `0s、1s、2s`。
+`backoff_max`、`backoff_jitter`、`retry_after_max` 都可以直接传给 `create_retry()`。
 
 ### 4.2 `Retry-After`
 
@@ -165,17 +174,21 @@ aiohttp 使用 urllib3 计算等待时间，再通过 `asyncio.sleep()` 异步�
 - method 仍必须被 `allowed_methods` 允许。
 - 等待不受 connect/read timeout 限制；若使用原生 `ClientTimeout(total=...)`，
   aiohttp 的总 timeout 会覆盖整个逻辑请求并可中断这段等待。
-- 当前 urllib3 默认 `retry_after_max` 为 21600 秒。需要更短上限时直接创建 Retry。
-- 无法解析或超过允许上限的 header 会抛
-  `urllib3.exceptions.InvalidHeader`。这是少数可能暴露 urllib3 policy 异常的情况。
+- helper 默认 `retry_after_max=60`，超过的值会被截到 60 秒，不抛异常。直接创建
+  原生 Retry 时 urllib3 默认上限是 21600 秒（6 小时），需要自己设置。
+- 无法解析的 header（例如 `"1.5"`）被当作没有 `Retry-After`，改走指数退避，
+  不会把 urllib3 的 `InvalidHeader` 抛给调用方。Requests 后端在同样情况下会抛
+  `requests.exceptions.InvalidHeader`。
 
 ## 5. Timeout 映射
 
 factory 接受 Requests 风格的常用值：
 
 ```python
-def create_session(retry, *, timeout=None) -> aiohttp.ClientSession: ...
+def create_session(retry, *, timeout, **session_kwargs) -> aiohttp.ClientSession: ...
 ```
+
+`timeout` 没有默认值，必须显式传入；漏传会立即抛 `TypeError`。
 
 ### 5.1 factory 参数
 
@@ -188,8 +201,8 @@ def create_session(retry, *, timeout=None) -> aiohttp.ClientSession: ...
 | `(3, None)` | 只限制连接阶段 |
 | `aiohttp.ClientTimeout(...)` | 原对象不变，支持全部原生字段 |
 
-`timeout=None` 会显式覆盖 aiohttp 原生的 5 分钟 total/30 秒 socket-connect
-默认值，以便与 Requests factory 一样不设置隐藏 timeout。生产环境应主动配置。
+显式传 `timeout=None` 会覆盖 aiohttp 原生的 5 分钟 total/30 秒 socket-connect
+默认值，完全不设 timeout。只在确实需要无限等待时这样写，生产环境应传具体数值。
 
 Requests 风格的数字或 tuple 中，每个非 `None` 值必须是有限且大于 0 的数字；bool、
 0、负数、NaN 和无穷大都会在创建 Session 前被拒绝。这可以避免 aiohttp 把 0/负数
@@ -335,12 +348,12 @@ except aiohttp.ClientError:
     raise
 ```
 
-唯一重要例外是 Retry policy 自身的 `Retry-After` 解析错误，它可能抛
-`urllib3.exceptions.InvalidHeader`，需要严格边界捕获时应单独考虑。
+无法解析的 `Retry-After` 会退回指数退避，不会抛 urllib3 异常，因此
+`except aiohttp.ClientError` 可以覆盖 retry 层的所有失败。
 
 ## 9. Session 和连接池生命周期
 
-每次调用 `create_session()` 都创建独立的原生 ClientSession、connector 和连接池。
+每次调用 `create_session()` 都创建独立的原生 ClientSession、connector 和连接池（传入自己的 `connector` 时用传入的那个）。
 不同调用不共享 Cookie、连接、关闭状态或 retry history。
 
 应在一组相关请求内复用 Session：
@@ -362,10 +375,22 @@ async with create_session(create_retry(), timeout=(3, 20)) as session:
 ClientSession 绑定到创建它的 event loop，不应跨 event loop、线程或进程传递。
 忘记 `await session.close()` 会产生资源警告并泄漏连接；优先使用 `async with`。
 
-factory 有意只接收 retry 和 timeout，不转发 `base_url`、自定义 connector、默认
-auth、trace config 或其他 ClientSession 构造参数。headers、auth、proxy、TLS 等
-单次请求选项仍可使用 aiohttp 原生 API；如果必须控制 Session 构造和 connector，
-应在应用中单独设计 middleware 组合，而不是依赖本项目的私有 middleware。
+`base_url`、默认 headers、auth、自定义 connector（连接数、DNS 缓存、TLS）、
+`trust_env`、`trace_configs` 等 ClientSession 构造参数直接作为关键字参数传给
+`create_session()`，原样交给 `aiohttp.ClientSession`：
+
+```python
+connector = aiohttp.TCPConnector(limit=50, ttl_dns_cache=300)
+async with create_session(
+    create_retry(),
+    timeout=(3, 20),
+    connector=connector,
+    trust_env=True,
+) as session:
+    ...
+```
+
+只有 `middlewares` 会被拒绝：它会替换 retry middleware。
 
 单次请求的 `middlewares=` 会**替换** Session middleware，不是追加。传入空 tuple
 可以显式绕过 retry：
