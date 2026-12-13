@@ -1,5 +1,7 @@
 # HTTPX 后端详细使用指南
 
+[English](../en/httpx.md) | [日本語](../ja/httpx.md) | **简体中文**
+
 HTTPX 后端同时支持同步 `httpx.Client` 和异步 `httpx.AsyncClient`。它使用
 `httpx-retries` 0.4.6 的原生 `Retry` 与 `RetryTransport`，不包装 Response，
 也不把 HTTPX 异常转换为 Requests 或业务异常。
@@ -10,6 +12,8 @@ HTTPX 后端同时支持同步 `httpx.Client` 和异步 `httpx.AsyncClient`。�
 ## 1. 安装与公开 API
 
 ```bash
+pip install 'resilient-http-client[httpx]'
+# 或
 uv add 'resilient-http-client[httpx]'
 ```
 

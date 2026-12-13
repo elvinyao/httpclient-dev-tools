@@ -1,5 +1,7 @@
 # aiohttp 后端详细使用指南
 
+[English](../en/aiohttp.md) | [日本語](../ja/aiohttp.md) | **简体中文**
+
 aiohttp 后端返回原生 `aiohttp.ClientSession`，通过 aiohttp（3.12 及以上）client middleware
 执行异步 retry。策略继续使用根包相同的 `urllib3.util.Retry`，因此常用参数、分类
 预算和 Requests 后端保持一致；实际 I/O、Response、异常和 redirect 则保留
@@ -11,6 +13,8 @@ aiohttp 原生行为。
 ## 1. 安装与公开 API
 
 ```bash
+pip install 'resilient-http-client[aiohttp]'
+# 或
 uv add 'resilient-http-client[aiohttp]'
 ```
 
@@ -77,6 +81,9 @@ retry = create_retry(
     allowed_methods=frozenset({"GET", "HEAD", "OPTIONS"}),
     status_forcelist=frozenset({429, 500, 502, 503, 504}),
     backoff_factor=0.5,
+    backoff_max=30.0,
+    backoff_jitter=0.5,
+    retry_after_max=60,
     raise_on_status=False,
 )
 ```
@@ -98,6 +105,9 @@ respect_retry_after_header = True
 | `allowed_methods` | `GET/HEAD/OPTIONS` | 限制 read 和 status retry 的 method |
 | `status_forcelist` | `429/500/502/503/504` | 强制重试状态码 |
 | `backoff_factor` | `0.5` | urllib3 指数退避系数 |
+| `backoff_max` | `30.0` | 单次指数退避等待的上限（秒） |
+| `backoff_jitter` | `0.5` | 每次非零退避额外加 0 到该值之间的随机秒数；`0` 关闭 |
+| `retry_after_max` | `60` | 单次 `Retry-After` 等待的上限（秒） |
 | `raise_on_status` | `False` | 状态耗尽时返回末次 Response |
 
 `connect/read/status=None` 表示不增加单独的分类限制，不是无限 retry；仍共同受

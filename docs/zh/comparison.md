@@ -1,5 +1,7 @@
 # Requests、HTTPX、aiohttp 后端对比
 
+[English](../en/comparison.md) | [日本語](../ja/comparison.md) | **简体中文**
+
 三个后端提供相似的 factory 形状和保守默认值，但不会为了表面一致而隐藏底层库的
 真实差异。选择后端时，应先看现有 APP 的并发模型和异常体系，再确认 retry 预算、
 method gate、timeout 和 redirect 是否符合业务预期。
@@ -112,8 +114,8 @@ retry 的统一写法是 `total=0`。
 两种 Retry 的 jitter 含义也不同：urllib3 `backoff_jitter` 是附加的随机秒数；
 httpx-retries 0.4.6 的 `backoff_jitter` 是 `0..1` 的比例。
 
-默认 `backoff_factor=0.5` 的典型序列不同：urllib3 通常约为 `0s、1s、2s`；
-httpx-retries 0.4.6 约为 `1s、2s、4s`。三个后端都应把 backoff 和
+默认 `backoff_factor=0.5` 时，不计 jitter 的典型序列不同：urllib3 约为
+`0s、1s、2s`；httpx-retries 0.4.6 约为 `1s、2s、4s`。三个后端都应把 backoff 和
 `Retry-After` 纳入整体 SLA 评估。
 
 ## 6. Redirect

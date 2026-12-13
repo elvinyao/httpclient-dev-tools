@@ -1,5 +1,7 @@
 # Requests 后端详细使用指南
 
+[English](../en/usage.md) | [日本語](../ja/usage.md) | **简体中文**
+
 本文面向使用 `resilient-http-client` Requests 后端的开发者，说明 0.5.0 版本的
 配置方式、实际重试语义、timeout、异常处理和生产环境注意事项。
 
@@ -27,7 +29,15 @@ Requests 后端不负责 base URL、业务异常、日志、限流、总 deadlin
 
 ## 2. 安装
 
-本项目没有发布到 PyPI，用 uv 从 GitHub 安装，并固定到 tag 或 commit：
+从 PyPI 安装（Requests 后端包含在基础安装中）：
+
+```bash
+pip install resilient-http-client
+# 或
+uv add resilient-http-client
+```
+
+需要尚未发布到 PyPI 的版本时，从 GitHub 安装并固定到 tag 或 commit：
 
 ```bash
 uv add 'resilient-http-client @ git+https://github.com/elvinyao/httpclient-dev-tools@<tag-or-commit>'
