@@ -1,13 +1,9 @@
-# Requests 后端详细使用指南
+# 使用指南
 
 [English](../en/usage.md) | [日本語](../ja/usage.md) | **简体中文**
 
-本文面向使用 `resilient-http-client` Requests 后端的开发者，说明 0.5.0 版本的
-配置方式、实际重试语义、timeout、异常处理和生产环境注意事项。
-
-其他后端请参阅 [HTTPX 使用指南](httpx.md)、[aiohttp 使用指南](aiohttp.md)和
-[三个后端对比](comparison.md)。根包继续只公开 Requests API，因此从 0.3.x 升级
-不会因为安装 HTTPX 或 aiohttp extra 而改变原有 import。
+本文面向使用 `resilient-http-client` 的开发者，说明 0.5.0 版本的配置方式、
+实际重试语义、timeout、异常处理和生产环境注意事项。
 
 ## 1. 这个库负责什么
 
@@ -20,16 +16,15 @@ from resilient_http_client import Retry, create_retry, create_session
 - `Retry`：原生 `urllib3.util.Retry`，供高级配置直接使用。
 - `create_retry()`：用少量常用参数创建一份保守的 Retry 策略。
 - `create_session()`：创建新的 `requests.Session`，为 HTTP 和 HTTPS 挂载 Retry，
-  并可选择配置 Session 默认 timeout。
+  并配置 Session 的默认 timeout（`timeout` 是必填的 keyword-only 参数）。
 
-Requests 后端不负责 base URL、业务异常、日志、限流、总 deadline 或逐状态码的
-不同重试次数。这些能力应由业务客户端或其他独立组件提供。asyncio APP 可以选择
-本项目的 HTTPX 或 aiohttp 后端，但它们保留各自底层库的行为，并不与 Requests
-完全相同。
+这个库不负责 base URL、业务异常、日志、限流、总 deadline 或逐状态码的不同重试
+次数。这些能力应由业务客户端或其他独立组件提供。本库面向同步 Requests 场景；
+如果需要在 asyncio 应用中调用，请参阅常见问题。
 
 ## 2. 安装
 
-从 PyPI 安装（Requests 后端包含在基础安装中）：
+从 PyPI 安装：
 
 ```bash
 pip install resilient-http-client
@@ -80,8 +75,8 @@ except requests.RequestException as error:
    `response.raise_for_status()` 才会对 4xx/5xx 抛出 `HTTPError`。
 4. 退出 `with` 时 Session 和连接池会被关闭。
 
-`retry` 是 `create_session()` 的必填参数。库不会隐藏一个调用方看不到的默认重试
-策略。
+`retry` 和 `timeout` 都是 `create_session()` 的必填参数。库不会隐藏调用方
+看不到的默认重试策略或无限制的超时行为。
 
 ## 4. `create_retry()` 参数
 
@@ -188,10 +183,16 @@ POST 的状态响应和 read failure 默认不会重试。
 read failure 可能发生在服务端已经接收并执行请求之后。只有在远端操作幂等、请求体
 可重放时，才应把写操作加入 `allowed_methods`。
 
-> **注意：** `allowed_methods=None` 和空集合在 urllib3 中都代表允许所有 HTTP
-> 方法，不是“使用默认方法集合”或“禁用所有方法”。不要用空集合关闭重试；如果
-> 只想采用本项目默认值，请省略这个参数。要关闭某类 retry，请设置对应的
-> `read`、`status`、`status_forcelist` 或 `total`。
+> **注意：** `create_retry()` 会将 `allowed_methods` 中的方法名统一转为大写；
+> 传入单个字符串或字节序列（`str`、`bytes`、`bytearray`）会抛出 `TypeError`，
+> 传入空集合（如 `set()`、`()`）会抛出 `ValueError`。如果确实要允许所有 HTTP
+> 方法，请显式传入 `allowed_methods=None`；采用默认值（`GET`、`HEAD`、`OPTIONS`）
+> 时省略该参数即可。要关闭某类重试，请设置对应的 `read`、`status`、
+> `status_forcelist` 或 `total`。
+>
+> 直接构造原生 `urllib3.util.Retry(...)` 时需要格外小心：urllib3 会把
+> `allowed_methods=None` 和任意空集合都当作“允许所有 HTTP 方法”，且不会自动把
+> 小写方法名转为大写。
 
 ### 4.3 指数退避
 
@@ -316,7 +317,8 @@ def create_session(
 ```
 
 `timeout` 没有默认值，必须显式传入；漏传会立即抛 `TypeError`，而不是静默创建
-一个可能无限等待的 Session。确实不需要 timeout 时写 `timeout=None`。
+一个可能无限等待的 Session。确实不需要 timeout 时写 `timeout=None`。`retry` 和
+`timeout` 都会在调用 factory 时立即校验（详见第 7.2 节）。
 
 每次调用都会创建：
 
@@ -380,6 +382,17 @@ with create_session(create_retry(), timeout=(3, 20)) as session:
     )
 ```
 
+也可以使用半 `None` 元组只限制其中一个阶段：`(3, None)` 表示连接超时 3 秒、
+不限制读取超时；`(None, 20)` 表示不限制连接超时、读取超时 20 秒：
+
+```python
+with create_session(create_retry(), timeout=(3, None)) as session:
+    response = session.get("https://api.example.com/slow-stream")
+
+with create_session(create_retry(), timeout=(None, 20)) as session:
+    response = session.get("https://api.example.com/slow-connect")
+```
+
 规则汇总：
 
 | Session 创建方式 | 单次请求写法 | 最终行为 |
@@ -387,8 +400,11 @@ with create_session(create_retry(), timeout=(3, 20)) as session:
 | `create_session(retry)` | — | `TypeError`：factory 的 `timeout` 是必填参数 |
 | `create_session(retry, timeout=None)` | 省略 `timeout` | Requests 不设置 connect/read timeout，可能无限等待 |
 | `create_session(retry, timeout=(3, 20))` | 省略 `timeout` | 使用 `(3, 20)` |
-| 同上 | `timeout=5` | 本次 connect/read 均使用 5 秒 |
+| `create_session(retry, timeout=(3, None))` | 省略 `timeout` | connect 为 3 秒，不限制 read timeout |
+| `create_session(retry, timeout=(None, 20))` | 省略 `timeout` | 不限制 connect timeout，read 为 20 秒 |
+| `create_session(retry, timeout=(3, 20))` | `timeout=5` | 本次 connect/read 均使用 5 秒 |
 | 同上 | `timeout=(1, 10)` | 本次 connect 为 1 秒、read 为 10 秒 |
+| 同上 | `timeout=(None, 20)` | 本次不限制 connect timeout，read 为 20 秒 |
 | 同上 | `timeout=None` | 本次关闭 timeout |
 
 直接使用 `session.send(prepared_request, ...)` 时同样遵循省略、覆盖和显式 `None`
@@ -398,10 +414,26 @@ with create_session(create_retry(), timeout=(3, 20)) as session:
 connect/read timeout、并接受可能无限等待的操作，不应作为普通 API 调用的默认
 选择。
 
-### 7.2 timeout 不是总 deadline
+### 7.2 Factory 调用时的校验
+
+`create_session()` 会在创建 Session 时立即校验 `retry` 和 `timeout`，让错误配置
+在初始化阶段就暴露，而不拖延到第一次请求：
+
+- `retry` 必须是 `urllib3.util.Retry` 实例，传入其他对象会抛出 `TypeError`。
+- `timeout` 必须是 `None`、有限正数（`int`/`float`），或长度为 2 的元组
+  `(connect, read)`（其中每个元素为 `None` 或有限正数 `int`/`float`）。
+- 漏传 `timeout`、传入 `bool`、传入不支持的类型（如字符串或
+  `urllib3.util.Timeout`），或传入长度不为 2 的元组，都会立即抛出 `TypeError`。
+- 数值型 timeout（或元组元素）为 `<= 0`、`NaN`、`inf` / `-inf`（或超出
+  `float` 表示范围的超大整数）时，都会立即抛出 `ValueError`。
+
+直接传给 `session.get()`、`session.request()` 或 `session.send()` 的单次请求
+`timeout=...` 参数不做额外 factory 校验，会原样透传给 Requests。
+
+### 7.3 timeout 不是总 deadline
 
 - 数字 timeout 同时用于 connect 和 read。
-- tuple 使用 `(connect_timeout, read_timeout)` 顺序。
+- tuple 使用 `(connect_timeout, read_timeout)` 顺序，其中任一项都可以为 `None`。
 - timeout 分别应用于每一次物理 retry attempt。
 - read timeout 是 socket 在读取期间等待数据的限制，不是下载完整响应体的总时间。
 - backoff sleep、`Retry-After` 和多次 attempts 不共享一个总计时器。
@@ -484,8 +516,6 @@ URL 配置错误还可能产生 `MissingSchema`、`InvalidSchema` 或 `InvalidUR
 import logging
 
 import requests
-
-from resilient_http_client import create_retry, create_session
 
 
 logger = logging.getLogger(__name__)
@@ -685,11 +715,12 @@ read timeout 针对每次 attempt 的读取等待，不是所有 attempts、退�
 
 urllib3 Retry 不直接支持逐状态码次数。需要时应由业务层实现明确状态机。
 
-### 可以在 asyncio 中直接调用 Requests 后端吗？
+### 可以在 asyncio 中直接调用吗？
 
-不建议。Requests、urllib3 retry 和 backoff sleep 都是同步阻塞的。异步 APP 应
-选择 [HTTPX AsyncClient](httpx.md) 或 [aiohttp](aiohttp.md) 后端；只有在无法迁移
-Requests 调用时才考虑把整个同步调用放入工作线程。
+不建议。Requests、urllib3 retry 和 backoff sleep 都是同步阻塞操作，会阻塞事件
+循环。本库仅面向同步 Requests 场景；如果确实需要从 asyncio 应用中调用，请将
+整个同步调用放入工作线程（例如通过 `asyncio.to_thread()`）执行，或改用原生异步
+HTTP 客户端库。
 
 ### 这个库有流量控制或熔断吗？
 

@@ -1,15 +1,10 @@
-# Requests backend guide
+# Usage guide
 
 **English** | [日本語](../ja/usage.md) | [简体中文](../zh/usage.md)
 
-This guide is for developers using the Requests backend of
-`resilient-http-client`. It covers configuration in version 0.5.0, the actual
-retry semantics, timeouts, error handling and production concerns.
-
-For the other backends see the [HTTPX guide](httpx.md), the
-[aiohttp guide](aiohttp.md) and the [backend comparison](comparison.md). The
-package root still exposes only the Requests API, so installing the HTTPX or
-aiohttp extra never changes your existing imports.
+This guide is for developers using `resilient-http-client`. It covers
+configuration in version 0.5.0, the actual retry semantics, timeouts, error
+handling and production concerns.
 
 ## 1. What this library does
 
@@ -24,17 +19,18 @@ from resilient_http_client import Retry, create_retry, create_session
 - `create_retry()`: builds a conservative Retry policy from a few common
   parameters.
 - `create_session()`: creates a new `requests.Session`, mounts the Retry for
-  HTTP and HTTPS, and sets the session's default timeout.
+  HTTP and HTTPS, and configures the session's default timeout (`timeout` is a
+  required keyword-only argument).
 
-The Requests backend does not handle base URLs, domain exceptions, logging,
-rate limiting, overall deadlines, or different retry counts per status code.
-Those belong in your own client code or in separate components. asyncio
-applications can use this project's HTTPX or aiohttp backend, but those keep
-their own library's behaviour and are not identical to Requests.
+This library does not handle base URLs, domain exceptions, logging, rate
+limiting, overall deadlines, or different retry counts per status code. Those
+belong in your own client code or in separate components. It targets
+synchronous Requests workloads; see the FAQ if you need to call it from an
+asyncio application.
 
 ## 2. Installation
 
-Install from PyPI (the Requests backend is part of the base install):
+Install from PyPI:
 
 ```bash
 pip install resilient-http-client
@@ -89,8 +85,9 @@ Four things happen here:
    `response.raise_for_status()`.
 4. Leaving the `with` block closes the session and its connection pool.
 
-`retry` is a required argument of `create_session()`. The library never hides
-a default retry policy from the caller.
+Both `retry` and `timeout` are required arguments of `create_session()`. The
+library never hides a default retry policy or an unbounded timeout from the
+caller.
 
 ## 4. `create_retry()` parameters
 
@@ -202,11 +199,17 @@ A read failure may happen after the server already received and executed the
 request. Only add write methods to `allowed_methods` when the remote operation
 is idempotent and the request body can be sent again.
 
-> **Note:** In urllib3, both `allowed_methods=None` and an empty set mean "allow
-> every HTTP method". They do not mean "use the default methods" or "disable
-> every method". Do not pass an empty set to turn retries off; omit the
-> argument if you want this project's default. To turn a kind of retry off,
-> set `read`, `status`, `status_forcelist` or `total`.
+> **Note:** `create_retry()` normalizes method names in `allowed_methods` to
+> uppercase, rejects a single string or byte sequence (`str`, `bytes`,
+> `bytearray`) with `TypeError`, and rejects an empty collection (such as
+> `set()` or `()`) with `ValueError`. Pass `allowed_methods=None` if you
+> explicitly want to allow every HTTP method, omit the argument to use the
+> default (`GET`, `HEAD`, `OPTIONS`), or set `read`, `status`,
+> `status_forcelist` or `total` to disable a category of retries.
+>
+> When constructing a raw `urllib3.util.Retry(...)` directly, be careful:
+> urllib3 treats both `allowed_methods=None` and any empty collection as
+> "allow every HTTP method", and does not upper-case entries for you.
 
 ### 4.3 Exponential backoff
 
@@ -340,7 +343,8 @@ def create_session(
 
 `timeout` has no default and must be passed. Leaving it out raises
 `TypeError` immediately instead of silently creating a session that may wait
-forever. Write `timeout=None` when you really want no timeout.
+forever. Write `timeout=None` when you really want no timeout. Both `retry`
+and `timeout` are validated immediately at factory time (see Section 7.2).
 
 Every call creates:
 
@@ -407,6 +411,18 @@ with create_session(create_retry(), timeout=(3, 20)) as session:
     )
 ```
 
+Half-`None` tuples limit only one phase: `(3, None)` sets a 3-second connect
+timeout with no read timeout, and `(None, 20)` sets no connect timeout with a
+20-second read timeout:
+
+```python
+with create_session(create_retry(), timeout=(3, None)) as session:
+    response = session.get("https://api.example.com/slow-stream")
+
+with create_session(create_retry(), timeout=(None, 20)) as session:
+    response = session.get("https://api.example.com/slow-connect")
+```
+
 Summary:
 
 | Session created with | Per-request call | Result |
@@ -414,8 +430,11 @@ Summary:
 | `create_session(retry)` | — | `TypeError`: the factory's `timeout` is required |
 | `create_session(retry, timeout=None)` | `timeout` omitted | Requests sets no connect/read timeout and may wait forever |
 | `create_session(retry, timeout=(3, 20))` | `timeout` omitted | Uses `(3, 20)` |
-| same | `timeout=5` | 5 seconds for both connect and read on this request |
+| `create_session(retry, timeout=(3, None))` | `timeout` omitted | 3 seconds connect, no read timeout |
+| `create_session(retry, timeout=(None, 20))` | `timeout` omitted | No connect timeout, 20 seconds read |
+| `create_session(retry, timeout=(3, 20))` | `timeout=5` | 5 seconds for both connect and read on this request |
 | same | `timeout=(1, 10)` | 1 second connect, 10 seconds read on this request |
+| same | `timeout=(None, 20)` | No connect timeout, 20 seconds read on this request |
 | same | `timeout=None` | No timeout on this request |
 
 `session.send(prepared_request, ...)` follows the same omit, override and
@@ -425,10 +444,31 @@ explicit `None` rules.
 operation that deliberately sets no Requests connect/read timeout and accepts
 waiting forever, not ordinary API calls.
 
-### 7.2 A timeout is not an overall deadline
+### 7.2 Factory-time validation
+
+`create_session()` validates both `retry` and `timeout` immediately when the
+session is created, so misconfigurations fail fast instead of waiting for the
+first request:
+
+- `retry` must be an `urllib3.util.Retry` instance; passing anything else
+  raises `TypeError`.
+- `timeout` must be `None`, a finite positive `int`/`float`, or a 2-tuple
+  `(connect, read)` where each item is `None` or a finite positive
+  `int`/`float`.
+- Raises `TypeError` if `timeout` is omitted, is a `bool`, has an unsupported
+  type (such as a string or `urllib3.util.Timeout`), or is a tuple whose
+  length is not 2.
+- Raises `ValueError` if a numeric timeout (or tuple item) is `<= 0`, `NaN`,
+  or `inf` / `-inf` (or an integer too large to convert to `float`).
+
+Per-request `timeout=...` overrides passed directly to `session.get()`,
+`session.request()` or `session.send()` are forwarded straight to Requests
+without extra factory validation.
+
+### 7.3 A timeout is not an overall deadline
 
 - A number applies to both connect and read.
-- A tuple is `(connect_timeout, read_timeout)`.
+- A tuple is `(connect_timeout, read_timeout)`, where either item may be `None`.
 - Timeouts apply to each physical retry attempt separately.
 - The read timeout limits how long the socket waits for data while reading,
   not the time to download the whole body.
@@ -519,8 +559,6 @@ in different systems.
 import logging
 
 import requests
-
-from resilient_http_client import create_retry, create_session
 
 
 logger = logging.getLogger(__name__)
@@ -741,12 +779,13 @@ overall deadline across attempts, backoff and `Retry-After`.
 urllib3 Retry has no per-status counts. If you need them, implement an
 explicit state machine in your business layer.
 
-### Can I call the Requests backend directly from asyncio?
+### Can I call this library directly from asyncio?
 
-Not recommended. Requests, urllib3 retries and backoff sleeps all block.
-Async applications should use the [HTTPX AsyncClient](httpx.md) or
-[aiohttp](aiohttp.md) backend. Only consider running the whole synchronous
-call in a worker thread when you cannot migrate the Requests code.
+Not recommended. Requests, urllib3 retries and backoff sleeps all block the
+event loop. This library only targets synchronous Requests workloads; if you
+need to call it from an asyncio application, run the synchronous call in a
+worker thread (for example via `asyncio.to_thread()`), or use an async-native
+HTTP client library instead.
 
 ### Does this library do rate limiting or circuit breaking?
 

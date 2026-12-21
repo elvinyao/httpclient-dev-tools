@@ -9,7 +9,7 @@ contain breaking changes).
 
 ## [0.5.0]
 
-First release intended for PyPI.
+First release intended for PyPI, focused exclusively on the Requests backend.
 
 ### Breaking
 
@@ -18,36 +18,33 @@ First release intended for PyPI.
   `from resilient_http_client import create_retry, create_session`), so it
   matches the distribution name and does not collide with the unrelated
   `resilient-http` package on PyPI, which also installs `resilient_http`.
-- `timeout` is now a required keyword argument of every factory
-  (`create_session()`, `create_client()`, `create_async_client()`, aiohttp
-  `create_session()`). Omitting it raises `TypeError`; pass `timeout=None`
-  explicitly to disable timeouts.
-- `create_retry()` now adds random jitter by default and caps every
-  `Retry-After` wait at 60 seconds (previously no jitter, and urllib3's
-  6-hour cap or httpx-retries' 120-second cap).
+- `timeout` is now a required keyword-only argument of `create_session()`.
+  Omitting it raises `TypeError`; pass `timeout=None` explicitly to disable
+  timeouts.
+- `create_retry()` now adds random jitter by default (`backoff_jitter=0.5`) and
+  caps every `Retry-After` wait at 60 seconds (`retry_after_max=60`; previously
+  no jitter and urllib3's 6-hour cap).
+- Removed the earlier HTTPX and aiohttp backends and optional extras previously
+  introduced on `main`; `resilient-http-client` now provides only the
+  Requests/urllib3 retry session factory (`Retry`, `create_retry`,
+  `create_session`).
 
 ### Added
 
-- `create_retry()` exposes `backoff_max`, `backoff_jitter` and
-  `retry_after_max` (Requests, aiohttp) and `backoff_jitter`,
-  `max_backoff_wait` (HTTPX).
-- aiohttp `create_session()` passes any other `aiohttp.ClientSession`
-  argument (`base_url`, `headers`, `connector`, `trust_env`, ...) through.
-  `middlewares=` is rejected because it would replace the retry middleware.
+- `create_retry()` exposes `backoff_max`, `backoff_jitter`, and
+  `retry_after_max` for tuning retry backoff and `Retry-After` caps.
 - English and Japanese documentation alongside the Chinese original.
-- GitHub Actions CI (Python 3.9 to 3.13, lowest supported dependency
-  versions, lint, packaging checks) and a release workflow that publishes to
-  PyPI with Trusted Publishing.
+- GitHub Actions CI (Python 3.9 to 3.13, lowest supported dependency versions,
+  Ruff lint/format, strict `mypy` type checking, and packaging checks) and a
+  release workflow that publishes to PyPI with Trusted Publishing.
 - MIT license and full package metadata.
-
-### Changed
-
-- aiohttp support widened from `>=3.13.5,<3.14` to `>=3.12,<4`.
 
 ### Fixed
 
-- aiohttp: an invalid `Retry-After` header (for example `1.5`) now falls back
-  to exponential backoff instead of raising `urllib3.exceptions.InvalidHeader`.
+- `create_retry()` now rejects `bytes` and `bytearray` passed as
+  `allowed_methods` with `TypeError` (consistent with rejecting `str`).
+- Strict `mypy` typing compatibility for `_TimeoutSession` with
+  `types-requests` while preserving `requests.Session` pickling behavior.
 
 ## [0.4.0] and earlier
 

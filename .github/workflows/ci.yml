@@ -20,11 +20,13 @@ jobs:
       - name: Check lockfile is up to date
         run: uv lock --check
       - name: Install
-        run: uv sync --frozen --all-extras
+        run: uv sync --frozen
       - name: Ruff lint
         run: uv run --frozen ruff check .
       - name: Ruff format
         run: uv run --frozen ruff format --check .
+      - name: Mypy type check
+        run: uv run --frozen mypy
 
   test:
     runs-on: ubuntu-latest
@@ -38,13 +40,13 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
       - name: Install
-        run: uv sync --frozen --all-extras
+        run: uv sync --frozen
       - name: Test
         run: uv run --frozen pytest
 
   # The lockfile pins recent versions. This job installs the lowest version
-  # each dependency range allows (for example aiohttp 3.12.0) on the lowest
-  # supported Python, so the declared floors stay honest.
+  # each dependency range allows (for example requests 2.32.5 and urllib3 2.6.3)
+  # on the lowest supported Python, so the declared floors stay honest.
   test-lowest:
     runs-on: ubuntu-latest
     steps:
@@ -55,7 +57,7 @@ jobs:
       - name: Install lowest direct dependencies
         run: |
           uv venv .venv-lowest
-          uv pip install --python .venv-lowest --resolution lowest-direct -e ".[all]" "pytest>=8.3,<9"
+          uv pip install --python .venv-lowest --resolution lowest-direct -e "." "pytest>=8.3,<9"
           uv pip list --python .venv-lowest
       - name: Test
         run: .venv-lowest/bin/python -m pytest
@@ -69,5 +71,5 @@ jobs:
         run: uv build
       - name: Check metadata
         run: uvx twine check --strict dist/*
-      - name: Install the wheel and import every backend
+      - name: Install and verify the built wheel
         run: bash scripts/check-dist.sh

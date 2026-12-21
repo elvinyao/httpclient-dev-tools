@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import pickle
 import socket
 import threading
 import time
@@ -27,7 +28,7 @@ from urllib3.exceptions import SSLError as Urllib3SSLError
 from urllib3.util import Retry
 
 import resilient_http_client
-from resilient_http_client import create_retry, create_session
+from resilient_http_client import client, create_retry, create_session
 
 # 中文测试说明使用中文全角标点，以保持注释的自然可读性。
 # ruff: noqa: RUF002, RUF003
@@ -335,6 +336,14 @@ def test_only_retry_and_factories_are_public() -> None:
     assert all(not hasattr(resilient_http_client, name) for name in old_symbols)
 
 
+def test_client_module_exports_only_factories() -> None:
+    """场景：检查 client 子模块的 __all__；预期：仅导出两个 factory，不泄漏私有辅助符号。"""
+
+    assert client.__all__ == ["create_retry", "create_session"]
+    assert client.create_retry is create_retry
+    assert client.create_session is create_session
+
+
 def test_create_retry_builds_documented_default_policy() -> None:
     """场景：APP 不覆盖任何 retry 参数；预期：得到已确认的安全默认策略和固定 redirect/Retry-After 行为。"""
 
@@ -540,6 +549,20 @@ def test_timeout_session_request_preserves_positional_params_argument() -> None:
     assert recorder.timeouts == [(1, 2)]
 
 
+def test_timeout_session_request_accepts_bytes_method_and_url() -> None:
+    """场景：向 _TimeoutSession.request 传入 bytes 类型的 method 与 url；预期：透传给 Requests 并应用默认 timeout。"""
+
+    with create_session(Retry(total=0), timeout=(1, 2)) as session:
+        session.trust_env = False
+        recorder = mount_timeout_recorder(session)
+        response = session.request(b"get", b"http://timeout.test/resource")
+
+    assert response.status_code == 200
+    assert response.request.method == "GET"
+    assert response.request.url == "http://timeout.test/resource"
+    assert recorder.timeouts == [(1, 2)]
+
+
 def test_positional_timeout_none_disables_default_timeout() -> None:
     """场景：按 Requests 原生签名把第九个 timeout 位置参数显式设为 None；预期：不回填 Session 默认值。"""
 
@@ -725,8 +748,8 @@ def test_large_retry_after_is_cut_to_helper_default_cap(
         ]
     )
 
-    with create_session(create_retry(total=1), timeout=1) as session:
-        response = session.get(server.url)
+    with create_test_session(create_retry(total=1)) as session:
+        response = session.get(server.url, timeout=1)
 
     assert response.status_code == 200
     assert sleep_calls == [60]
@@ -1345,17 +1368,26 @@ def test_redirect_loop_uses_requests_native_too_many_redirects(
 
 
 def test_timeout_session_pickle_roundtrip() -> None:
-    """场景：_TimeoutSession 被序列化并反序列化；预期：保持 _default_timeout 且仍能正常发请求。"""
+    """场景：_TimeoutSession 被序列化并反序列化；预期：保持 _default_timeout 与 max_retries 且仍能正常发请求。"""
 
-    import pickle
+    retry = create_retry(total=2, status_forcelist={503})
+    with create_session(retry, timeout=(1.5, 3.5)) as session:
+        pickled = pickle.dumps(session)
 
-    session = create_session(Retry(total=0), timeout=(1.5, 3.5))
-    pickled = pickle.dumps(session)
-    restored = pickle.loads(pickled)
+    with pickle.loads(pickled) as restored:
+        restored.trust_env = False
+        assert getattr(restored, "_default_timeout", None) == (1.5, 3.5)
+        for url in ("http://example.test", "https://example.test"):
+            adapter = restored.get_adapter(url)
+            assert isinstance(adapter, HTTPAdapter)
+            assert isinstance(adapter.max_retries, Retry)
+            assert adapter.max_retries.total == retry.total
+            assert adapter.max_retries.status_forcelist == retry.status_forcelist
+            assert adapter.max_retries.allowed_methods == retry.allowed_methods
 
-    assert getattr(restored, "_default_timeout", None) == (1.5, 3.5)
-    recorder = mount_timeout_recorder(restored)
-    response = issue_timeout_probe(restored, "get")
+        recorder = mount_timeout_recorder(restored)
+        response = issue_timeout_probe(restored, "get")
+
     assert response.status_code == 200
     assert recorder.timeouts == [(1.5, 3.5)]
 
@@ -1402,3 +1434,15 @@ def test_create_retry_normalizes_methods_and_rejects_empty_or_string() -> None:
     # 空集合报错（避免意外导致全方法重试）
     with pytest.raises(ValueError, match="must not be empty"):
         create_retry(allowed_methods=[])
+
+
+@pytest.mark.parametrize(
+    "invalid_methods",
+    [b"GET", bytearray(b"GET")],
+    ids=["bytes", "bytearray"],
+)
+def test_create_retry_rejects_bytes_and_bytearray_allowed_methods(invalid_methods: Any) -> None:
+    """场景：allowed_methods 传入 bytes 或 bytearray；预期：立即抛 TypeError，而非遍历整数导致 AttributeError。"""
+
+    with pytest.raises(TypeError, match="must be a collection of method names"):
+        create_retry(allowed_methods=invalid_methods)

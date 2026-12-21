@@ -27,8 +27,9 @@ A pending publisher turns into a normal one after the first successful upload.
 1. Update `version` in `pyproject.toml`, add a section to `CHANGELOG.md`, and
    run `uv lock` so the lockfile records the new version.
 2. Merge to `main` and wait for CI to pass.
-3. Optional dry run: *Actions → Release → Run workflow* on `main`. This builds,
-   tests and uploads to TestPyPI. Check
+3. Optional dry run: *Actions → Release → Run workflow* on `main`. This runs
+   lockfile, lint, format, type, and test checks, builds the sdist and wheel,
+   and uploads only to TestPyPI (never PyPI or GitHub Releases). Check
    `pip install -i https://test.pypi.org/simple/ --extra-index-url https://pypi.org/simple/ resilient-http-client`.
    TestPyPI refuses a second upload of the same version, so only do this once
    per version.
@@ -39,10 +40,11 @@ A pending publisher turns into a normal one after the first successful upload.
    git push origin v0.5.0
    ```
 
-   The workflow checks that the tag matches `pyproject.toml`, runs the tests,
-   builds the sdist and wheel, runs `twine check`, installs the wheel into a
-   clean Python 3.9 environment, uploads to PyPI and creates a GitHub release
-   with the built files.
+   The workflow checks that the tag matches `pyproject.toml`, runs lockfile,
+   lint, format, `mypy`, and test checks, builds the sdist and wheel, runs
+   `twine check`, installs and verifies the wheel in a clean Python 3.9
+   environment, uploads to PyPI, and creates a GitHub release with the built
+   files.
 
 A version on PyPI can be yanked but never replaced, so fix problems with a new
 patch version.

@@ -1,4 +1,4 @@
-"""Unit tests for shared timeout validation."""
+"""Unit tests for timeout validation."""
 
 from __future__ import annotations
 

@@ -6,61 +6,38 @@
 
 **English** | [日本語](https://github.com/elvinyao/httpclient-dev-tools/blob/main/README.ja.md) | [简体中文](https://github.com/elvinyao/httpclient-dev-tools/blob/main/README.zh-CN.md)
 
-Small retry factories for Requests, HTTPX and aiohttp.
+Minimal retry session factory for Requests.
 
-Each backend keeps its own client, response and exception types. The
-factories only add a retry policy and a timeout, with defaults that are as
-close as the three libraries allow:
+It keeps Requests' native `Session`, `Response` and exception types untouched
+and only adds a conservative urllib3 retry policy and a required default
+timeout:
 
 - At most 3 retries after the first attempt.
 - Status and read retries only for `GET`, `HEAD` and `OPTIONS` by default.
-  Requests and aiohttp still retry connection failures for any method; see the
-  backend comparison.
+  Connection failures happen before the request is sent, so they are still
+  retried for any method.
 - Retries on status `429`, `500`, `502`, `503` and `504`.
 - Exponential backoff with factor `0.5`, random jitter, and `Retry-After`
   support. A single `Retry-After` wait is capped at 60 seconds by default, so
   one upstream header cannot park a worker for hours.
-- Every factory call creates its own client and connection pool. When you pass
-  your own HTTPX transport, do not reuse it elsewhere.
-- `timeout` is a required argument: pass a number, a tuple or the library's
-  native timeout object. To really disable timeouts, pass `timeout=None`
-  explicitly. Leaving it out raises `TypeError`.
+- Every `create_session()` call creates an independent `requests.Session` and
+  its own `HTTPAdapter` connection pools.
+- `timeout` is a required keyword-only argument: pass a positive number or a
+  `(connect, read)` tuple (either item may be `None`). To disable timeouts
+  explicitly, pass `timeout=None`. Leaving it out raises `TypeError`.
 
-The package root exposes the Requests API. HTTPX and aiohttp live in their own
-submodules so their `Retry` types and factories never mix:
+The package exposes three names:
 
 ```python
-# Requests
 from resilient_http_client import Retry, create_retry, create_session
-
-# HTTPX
-from resilient_http_client.httpx import (
-    Retry,
-    create_async_client,
-    create_client,
-    create_retry,
-)
-
-# aiohttp
-from resilient_http_client.aiohttp import Retry, create_retry, create_session
 ```
 
 ## Installation
-
-The Requests backend is part of the base install:
 
 ```bash
 pip install resilient-http-client
 # or
 uv add resilient-http-client
-```
-
-Add the HTTPX backend, the aiohttp backend, or both:
-
-```bash
-pip install 'resilient-http-client[httpx]'
-pip install 'resilient-http-client[aiohttp]'
-pip install 'resilient-http-client[all]'
 ```
 
 To use a version that is not on PyPI yet, install from GitHub and pin a tag or
@@ -74,13 +51,11 @@ Python 3.9 or newer is supported (tested on 3.9 to 3.13).
 
 ## Quickstart
 
-The examples below send a single request to stay short. A real service should
-create the session or client once at startup, reuse it for every call, and
-close it on shutdown. Creating one per call repeats the TCP and TLS handshake
-and defeats the connection pool. Each backend guide shows the full pattern in
-its `get_user()` example.
-
-### Requests
+The example below sends a single request to stay short. A real service should
+create the session once at startup, reuse it for every call, and close it on
+shutdown. Creating one per call repeats the TCP and TLS handshake and defeats
+the connection pool. The usage guide shows the full pattern in its `get_user()`
+example.
 
 ```python
 import requests
@@ -98,121 +73,34 @@ except requests.RequestException:
     raise
 ```
 
-Full guide: [Requests backend](https://github.com/elvinyao/httpclient-dev-tools/blob/main/docs/en/usage.md).
-
-### HTTPX
-
-Synchronous client:
-
-```python
-import httpx
-
-from resilient_http_client.httpx import create_client, create_retry
-
-
-try:
-    with create_client(create_retry(), timeout=(3, 20)) as client:
-        response = client.get("https://api.example.com/health")
-        response.raise_for_status()
-        data = response.json()
-except httpx.HTTPError:
-    raise
-```
-
-The async client uses the same policy:
-
-```python
-import httpx
-
-from resilient_http_client.httpx import create_async_client, create_retry
-
-
-async def fetch_health() -> dict:
-    try:
-        async with create_async_client(
-            create_retry(),
-            timeout=(3, 20),
-        ) as client:
-            response = await client.get("https://api.example.com/health")
-            response.raise_for_status()
-            return response.json()
-    except httpx.HTTPError:
-        raise
-```
-
-Full guide: [HTTPX backend](https://github.com/elvinyao/httpclient-dev-tools/blob/main/docs/en/httpx.md).
-
-### aiohttp
-
-```python
-import aiohttp
-
-from resilient_http_client.aiohttp import create_retry, create_session
-
-
-async def fetch_health() -> dict:
-    try:
-        async with create_session(
-            create_retry(),
-            timeout=(3, 20),
-        ) as session:
-            async with session.get(
-                "https://api.example.com/health",
-            ) as response:
-                response.raise_for_status()
-                return await response.json()
-    except aiohttp.ClientError:
-        raise
-```
-
-Full guide: [aiohttp backend](https://github.com/elvinyao/httpclient-dev-tools/blob/main/docs/en/aiohttp.md).
-
-## Differences to know before picking a backend
-
-Similar factories do not hide what the underlying libraries really do:
-
-- Requests and aiohttp use `urllib3.util.Retry`, with separate `connect`,
-  `read`, `status` and `other` budgets. HTTPX uses `httpx_retries.Retry`,
-  which only has `total`.
-- In Requests and aiohttp, connection retries ignore `allowed_methods`. In
-  HTTPX, `allowed_methods` gates status retries and every transport error.
-- Requests and aiohttp follow redirects for GET by default (not for HEAD);
-  HTTPX does not.
-- Timeout fields and per-request overrides differ between the three.
-- Errors raised while reading the response body, after the headers arrived,
-  are never retried automatically by any backend.
-
-The full matrix and migration notes are in the
-[backend comparison](https://github.com/elvinyao/httpclient-dev-tools/blob/main/docs/en/comparison.md).
+Full guide: [Usage guide](https://github.com/elvinyao/httpclient-dev-tools/blob/main/docs/en/usage.md).
 
 ## Scope
 
 This project deliberately does not add a custom client, a configuration model,
 domain exceptions, attempt statistics, rate limiting, circuit breaking or an
-overall deadline. Applications keep using the native request and response APIs
-of Requests, HTTPX and aiohttp for authentication, cookies, redirects, logging
-and error mapping. The factories take a retry policy and a timeout; everything
-else is configured the native way:
+overall deadline. Applications keep using Requests' native session, request and
+response APIs for authentication, cookies, redirects, logging and error
+mapping. Set `headers`, `auth`, `proxies`, `verify`, `cert`, `trust_env` or
+`max_redirects` directly on the returned `requests.Session`.
 
-- Requests: set `headers`, `auth`, `proxies`, `verify` or `cert` directly on the
-  returned session.
-- HTTPX: pass a native transport with `transport=` for proxies, TLS, HTTP/2 or
-  pool limits; set `base_url`, `headers`, `auth` and `event_hooks` on the
-  returned client.
-- aiohttp: any other `ClientSession` argument (`base_url`, `headers`,
-  `connector`, `trust_env`, `trace_configs`, ...) is passed through by
-  `create_session()`.
+Errors raised while reading the response body, after response headers have
+arrived, are never retried automatically; handle them in your application
+layer. See the
+[usage guide](https://github.com/elvinyao/httpclient-dev-tools/blob/main/docs/en/usage.md)
+for retry semantics, timeouts, error handling, streaming and production notes.
 
 ## Development
 
 The project uses uv for dependencies and the lockfile:
 
 ```bash
-uv sync --all-extras
+uv sync --frozen
 uv lock --check
 uv run pytest
 uv run ruff check .
 uv run ruff format --check .
+uv run mypy src
 uv build
 ```
 
@@ -223,8 +111,8 @@ uv run ruff check . --fix
 uv run ruff format .
 ```
 
-The tests use a local HTTP server or controlled transports and never reach the
-public internet. Release steps are in
+The tests use a local HTTP server and never reach the public internet. Release
+steps are in
 [RELEASING.md](https://github.com/elvinyao/httpclient-dev-tools/blob/main/RELEASING.md),
 and changes are listed in the
 [changelog](https://github.com/elvinyao/httpclient-dev-tools/blob/main/CHANGELOG.md).

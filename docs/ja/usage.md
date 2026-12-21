@@ -1,15 +1,9 @@
-# Requests バックエンド詳細ガイド
+# 利用ガイド
 
 [English](../en/usage.md) | **日本語** | [简体中文](../zh/usage.md)
 
-このガイドは `resilient-http-client` の Requests バックエンドを使う開発者向けに、
-0.5.0 の設定方法、実際のリトライの仕組み、タイムアウト、例外処理、本番運用での
-注意点を説明します。
-
-他のバックエンドは [HTTPX ガイド](httpx.md)、[aiohttp ガイド](aiohttp.md)、
-[バックエンド比較](comparison.md)を参照してください。パッケージのルートは引き続き
-Requests の API だけを公開しているため、HTTPX や aiohttp の extra を入れても
-既存の import は変わりません。
+このガイドは `resilient-http-client` を使う開発者向けに、0.5.0 の設定方法、
+実際のリトライの仕組み、タイムアウト、例外処理、本番運用での注意点を説明します。
 
 ## 1. このライブラリの役割
 
@@ -23,17 +17,18 @@ from resilient_http_client import Retry, create_retry, create_session
 - `Retry`：標準の `urllib3.util.Retry`。高度な設定に直接使えます。
 - `create_retry()`：よく使う少数の引数から、控えめなリトライ方針を作ります。
 - `create_session()`：新しい `requests.Session` を作り、HTTP と HTTPS に Retry を
-  マウントし、セッションのデフォルトタイムアウトを設定します。
+  マウントし、セッションのデフォルトタイムアウトを設定します（`timeout` は必須の
+  キーワード専用引数です）。
 
-Requests バックエンドは、ベース URL、業務例外、ログ、流量制御、全体の
-デッドライン、ステータスコードごとに異なるリトライ回数は扱いません。これらは
-業務側のクライアントや別のコンポーネントで実装してください。asyncio
-アプリケーションは本プロジェクトの HTTPX または aiohttp バックエンドを使えますが、
-それぞれ元のライブラリの挙動を保っており、Requests と完全に同じではありません。
+このライブラリは、ベース URL、業務例外、ログ、流量制御、全体のデッドライン、
+ステータスコードごとに異なるリトライ回数は扱いません。これらは業務側の
+クライアントや別のコンポーネントで実装してください。同期的な Requests の用途を
+対象としています。asyncio アプリケーションから呼ぶ場合の注意点はよくある質問を
+参照してください。
 
 ## 2. インストール
 
-PyPI からインストールします（Requests バックエンドは基本インストールに含まれます）。
+PyPI からインストールします。
 
 ```bash
 pip install resilient-http-client
@@ -87,8 +82,9 @@ except requests.RequestException as error:
    `response.raise_for_status()` を呼んだときだけです。
 4. `with` を抜けるとセッションとコネクションプールが閉じられます。
 
-`retry` は `create_session()` の必須引数です。呼び出し側から見えない
-デフォルトのリトライ方針をライブラリが隠し持つことはありません。
+`retry` と `timeout` はどちらも `create_session()` の必須引数です。呼び出し側から
+見えないデフォルトのリトライ方針や無制限のタイムアウトをライブラリが隠し持つことは
+ありません。
 
 ## 4. `create_retry()` の引数
 
@@ -200,12 +196,18 @@ read の失敗は、サーバーがすでにリクエストを受け取って処
 あります。書き込み系のメソッドを `allowed_methods` に加えるのは、相手側の操作が
 冪等で、リクエストボディを再送できる場合だけにしてください。
 
-> **注意：** urllib3 では `allowed_methods=None` も空集合も「すべての HTTP
-> メソッドを許可する」という意味です。「デフォルトのメソッドを使う」や
-> 「すべてのメソッドを無効にする」ではありません。空集合でリトライを止めようと
-> しないでください。本プロジェクトのデフォルトを使いたい場合は引数を省略します。
-> ある種類のリトライを止めるには、`read`、`status`、`status_forcelist`、`total`
-> のいずれかを設定してください。
+> **注意：** `create_retry()` は `allowed_methods` のメソッド名を大文字に
+> 正規化します。単一の文字列やバイト列（`str`、`bytes`、`bytearray`）を
+> 渡すと `TypeError`、空のコレクション（`set()` や `()` など）を渡すと
+> `ValueError` が発生します。すべての HTTP メソッドを明示的に許可したい場合は
+> `allowed_methods=None` を渡し、デフォルト（`GET`、`HEAD`、`OPTIONS`）を使う
+> 場合は引数を省略してください。特定のリトライを止めるには、`read`、`status`、
+> `status_forcelist`、`total` を設定します。
+>
+> 標準の `urllib3.util.Retry(...)` を直接組み立てる場合は注意してください。
+> urllib3 では `allowed_methods=None` だけでなく空のコレクションも
+> 「すべての HTTP メソッドを許可する」と解釈され、小文字のメソッド名も自動で
+> 大文字化されません。
 
 ### 4.3 指数バックオフ
 
@@ -339,7 +341,8 @@ def create_session(
 
 `timeout` にはデフォルト値がなく、必ず渡す必要があります。省略すると、無限に
 待つかもしれないセッションを黙って作る代わりに、すぐに `TypeError` が発生します。
-本当にタイムアウトが不要な場合は `timeout=None` と書いてください。
+本当にタイムアウトが不要な場合は `timeout=None` と書いてください。`retry` と
+`timeout` はどちらもファクトリ呼び出し時に即座に検証されます（7.2 節参照）。
 
 呼ぶたびに次のものが作られます。
 
@@ -406,6 +409,18 @@ with create_session(create_retry(), timeout=(3, 20)) as session:
     )
 ```
 
+片方だけ `None` のタプルで接続または読み取りのどちらか一方だけを制限できます。
+`(3, None)` は接続 3 秒・読み取り制限なし、`(None, 20)` は接続制限なし・読み取り
+20 秒になります。
+
+```python
+with create_session(create_retry(), timeout=(3, None)) as session:
+    response = session.get("https://api.example.com/slow-stream")
+
+with create_session(create_retry(), timeout=(None, 20)) as session:
+    response = session.get("https://api.example.com/slow-connect")
+```
+
 まとめ：
 
 | セッションの作り方 | リクエストでの書き方 | 結果 |
@@ -413,8 +428,11 @@ with create_session(create_retry(), timeout=(3, 20)) as session:
 | `create_session(retry)` | — | `TypeError`：ファクトリの `timeout` は必須 |
 | `create_session(retry, timeout=None)` | `timeout` を省略 | Requests は接続／読み取りタイムアウトを設定せず、無限に待つ可能性がある |
 | `create_session(retry, timeout=(3, 20))` | `timeout` を省略 | `(3, 20)` を使う |
-| 同上 | `timeout=5` | このリクエストは接続・読み取りとも 5 秒 |
+| `create_session(retry, timeout=(3, None))` | `timeout` を省略 | 接続 3 秒、読み取りタイムアウトなし |
+| `create_session(retry, timeout=(None, 20))` | `timeout` を省略 | 接続タイムアウトなし、読み取り 20 秒 |
+| `create_session(retry, timeout=(3, 20))` | `timeout=5` | このリクエストは接続・読み取りとも 5 秒 |
 | 同上 | `timeout=(1, 10)` | このリクエストは接続 1 秒、読み取り 10 秒 |
+| 同上 | `timeout=(None, 20)` | このリクエストは接続タイムアウトなし、読み取り 20 秒 |
 | 同上 | `timeout=None` | このリクエストはタイムアウトなし |
 
 `session.send(prepared_request, ...)` を直接使う場合も、省略、上書き、`None` の
@@ -424,10 +442,30 @@ with create_session(create_retry(), timeout=(3, 20)) as session:
 タイムアウトを意図的に設定せず、無限に待つ可能性を受け入れる一部の操作にだけ
 向いており、通常の API 呼び出しのデフォルトにすべきではありません。
 
-### 7.2 タイムアウトは全体のデッドラインではない
+### 7.2 ファクトリ呼び出し時のバリデーション
+
+`create_session()` は設定ミスを初回リクエストまで先送りせず、セッション作成時に
+`retry` と `timeout` を即座に検証します。
+
+- `retry` は `urllib3.util.Retry` のインスタンスである必要があります。それ以外の
+  値を渡すと `TypeError` が発生します。
+- `timeout` は `None`、有限かつ正の `int`/`float`、または各要素が `None` か
+  有限かつ正の `int`/`float` である 2 要素タプル `(connect, read)` である必要が
+  あります。
+- `timeout` を省略した場合、`bool` や未対応の型（文字列や `urllib3.util.Timeout`
+  など）を渡した場合、長さが 2 でないタプルを渡した場合は `TypeError` が発生
+  します。
+- 数値（またはタプル要素）が `<= 0`、`NaN`、`inf`／`-inf`（または `float` に
+  変換できない巨大な整数）の場合は `ValueError` が発生します。
+
+`session.get()`、`session.request()`、`session.send()` にリクエスト単位で渡す
+`timeout=...` はファクトリによる追加検証を行わず、そのまま Requests に渡されます。
+
+### 7.3 タイムアウトは全体のデッドラインではない
 
 - 数値は接続と読み取りの両方に使われます。
-- タプルは `(接続タイムアウト, 読み取りタイムアウト)` の順です。
+- タプルは `(接続タイムアウト, 読み取りタイムアウト)` の順で、どちらか一方を
+  `None` にできます。
 - タイムアウトは物理的な各リトライ試行に個別に適用されます。
 - 読み取りタイムアウトは、読み込み中にソケットがデータを待つ時間の上限であり、
   レスポンスボディ全体をダウンロードする時間ではありません。
@@ -518,8 +556,6 @@ URL の設定ミスでは `MissingSchema`、`InvalidSchema`、`InvalidURL` が�
 import logging
 
 import requests
-
-from resilient_http_client import create_retry, create_session
 
 
 logger = logging.getLogger(__name__)
@@ -738,13 +774,13 @@ with create_session(retry, timeout=(3, 20)) as session:
 urllib3 の Retry はステータスごとの回数を直接サポートしていません。必要な場合は
 業務層で明示的な状態機械を実装してください。
 
-### asyncio から Requests バックエンドを直接呼べますか？
+### asyncio から直接呼べますか？
 
-勧めません。Requests、urllib3 のリトライ、バックオフの待機はすべて同期的に
-ブロックします。非同期アプリケーションは [HTTPX AsyncClient](httpx.md) または
-[aiohttp](aiohttp.md) のバックエンドを使ってください。Requests の呼び出しを
-移行できない場合に限り、同期呼び出し全体をワーカースレッドで実行することを
-検討してください。
+勧めません。Requests、urllib3 のリトライ、バックオフの待機はすべてイベント
+ループを同期的にブロックします。このライブラリは同期的な Requests の用途だけを
+対象としています。asyncio アプリケーションから呼ぶ必要がある場合は、同期
+呼び出し全体をワーカースレッド（例：`asyncio.to_thread()`）で実行するか、
+非同期ネイティブの HTTP クライアントライブラリを使ってください。
 
 ### このライブラリに流量制御やサーキットブレーカーはありますか？
 

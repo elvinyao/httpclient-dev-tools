@@ -1,20 +1,22 @@
-"""Requests backend: native ``requests.Session`` objects with urllib3 retries.
+"""Thin factories for native ``requests.Session`` objects with urllib3 retries.
 
-This module is re-exported by the package root, so ``from resilient_http_client import
-create_session`` keeps working. It deliberately returns plain Requests objects
+Re-exported by the package root (``from resilient_http_client import Retry,
+create_retry, create_session``). It deliberately returns plain Requests objects
 and never wraps or translates Requests exceptions.
 """
 
 from __future__ import annotations
 
 from collections.abc import Collection
-from typing import Any, ClassVar, Optional, Union
+from typing import Any, Optional, Union
 
 import requests
 from requests.adapters import HTTPAdapter
 from urllib3.util import Retry
 
 from ._timeout import validate_timeout_value
+
+__all__ = ["create_retry", "create_session"]
 
 _DEFAULT_ALLOWED_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
 _DEFAULT_STATUS_FORCELIST = frozenset({429, 500, 502, 503, 504})
@@ -30,8 +32,9 @@ class _TimeoutSession(requests.Session):
 
     # requests.Session pickles only the attributes listed in __attrs__. Without
     # this entry an unpickled session would lose its default timeout and fail
-    # with AttributeError on the first request.
-    __attrs__: ClassVar[list[str]] = [*requests.Session.__attrs__, "_default_timeout"]
+    # with AttributeError on the first request. types-requests declares
+    # Session.__attrs__ without ClassVar, so annotating ClassVar fails mypy.
+    __attrs__: list[str] = [*requests.Session.__attrs__, "_default_timeout"]  # noqa: RUF012
 
     def __init__(self, timeout: _Timeout) -> None:
         super().__init__()
@@ -39,8 +42,8 @@ class _TimeoutSession(requests.Session):
 
     def request(
         self,
-        method: str,
-        url: str,
+        method: Union[str, bytes],
+        url: Union[str, bytes],
         params: Any = None,
         data: Any = None,
         headers: Any = None,
@@ -108,8 +111,8 @@ def _normalize_allowed_methods(allowed_methods: Optional[Collection[str]]) -> Op
 
     if allowed_methods is None:
         return None
-    if isinstance(allowed_methods, str):
-        raise TypeError("allowed_methods must be a collection of method names, not a single string")
+    if isinstance(allowed_methods, (str, bytes, bytearray)):
+        raise TypeError("allowed_methods must be a collection of method names, not a single string or bytes")
     if not allowed_methods:
         raise ValueError(
             "allowed_methods must not be empty; pass None to allow every method or use total=0 to disable retries"
@@ -134,7 +137,6 @@ def create_retry(
 ) -> Retry:
     """Return a conservative ``urllib3.util.Retry`` policy for common API calls.
 
-    The same policy object is used by the Requests and aiohttp backends.
     ``redirect=0`` and ``respect_retry_after_header=True`` are always set:
     redirects stay the client's responsibility, and server back-pressure is
     honored. Build ``Retry`` directly for anything not covered here.
@@ -176,7 +178,8 @@ def create_retry(
         A new, independent ``urllib3.util.Retry`` instance.
 
     Raises:
-        TypeError: If ``allowed_methods`` is a single string.
+        TypeError: If ``allowed_methods`` is a single ``str``, ``bytes``, or
+            ``bytearray``.
         ValueError: If ``allowed_methods`` is an empty collection.
     """
 
