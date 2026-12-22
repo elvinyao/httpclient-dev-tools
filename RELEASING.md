@@ -36,8 +36,8 @@ A pending publisher turns into a normal one after the first successful upload.
 4. Tag and push:
 
    ```bash
-   git tag v0.5.0
-   git push origin v0.5.0
+   git tag v0.6.0
+   git push origin v0.6.0
    ```
 
    The workflow checks that the tag matches `pyproject.toml`, runs lockfile,

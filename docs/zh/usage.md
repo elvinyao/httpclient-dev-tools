@@ -2,12 +2,13 @@
 
 [English](../en/usage.md) | [日本語](../ja/usage.md) | **简体中文**
 
-本文面向使用 `resilient-http-client` 的开发者，说明 0.5.0 版本的配置方式、
+本文面向使用 `create_retry()` 和 `create_session()` 的开发者。如果要为 REST API
+编写客户端类，请看 [API 客户端指南](api-client.md)。本文说明 0.6.0 版本的配置方式、
 实际重试语义、timeout、异常处理和生产环境注意事项。
 
 ## 1. 这个库负责什么
 
-这个库是 Requests 和 urllib3 Retry 之间的一层很薄的 factory，只公开三个入口：
+本文介绍 Requests 和 urllib3 Retry 之间的一层很薄的 factory，共三个入口：
 
 ```python
 from resilient_http_client import Retry, create_retry, create_session
@@ -18,9 +19,9 @@ from resilient_http_client import Retry, create_retry, create_session
 - `create_session()`：创建新的 `requests.Session`，为 HTTP 和 HTTPS 挂载 Retry，
   并配置 Session 的默认 timeout（`timeout` 是必填的 keyword-only 参数）。
 
-这个库不负责 base URL、业务异常、日志、限流、总 deadline 或逐状态码的不同重试
-次数。这些能力应由业务客户端或其他独立组件提供。本库面向同步 Requests 场景；
-如果需要在 asyncio 应用中调用，请参阅常见问题。
+这一层不负责 base URL、业务异常、日志、限流、总 deadline 或逐状态码的不同重试
+次数。其中 base URL、异常和日志由 `BaseApiClient` 提供，其余由其他独立组件提供。
+本库面向同步 Requests 场景；如果需要在 asyncio 应用中调用，请参阅常见问题。
 
 ## 2. 安装
 

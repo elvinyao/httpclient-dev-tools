@@ -6,10 +6,59 @@
 
 [English](README.md) | **日本語** | [简体中文](README.zh-CN.md)
 
-Requests 向けの軽量なリトライ付きセッションファクトリです。
+Requests で HTTP API を確実に呼び出すための部品です。互いに独立した 2 つの層から
+選べます。
 
-Requests 標準の `Session`、`Response`、例外の型はそのまま使い、控えめな
-urllib3 のリトライ方針と必須のデフォルトタイムアウトだけを加えます。
+| やりたいこと | 使うもの | ドキュメント |
+| --- | --- | --- |
+| リトライ、ログ、構造化された例外を備えた、スレッドセーフな REST API クライアントを作る | `BaseApiClient`、`RetryPolicy` | [API クライアントガイド](docs/ja/api-client.md) |
+| リトライ付きの標準 `requests.Session` を使う | `create_retry()`、`create_session()` | [利用ガイド](docs/ja/usage.md) |
+
+## API クライアント
+
+サービスごとに `BaseApiClient` を 1 回継承し、1 つのインスタンスを全スレッドで共有
+します。
+
+```python
+from requests.auth import HTTPBasicAuth
+
+from resilient_http_client import ApiClientError, ApiNotFoundError, BaseApiClient
+
+
+class JiraClient(BaseApiClient):
+    service_name = "jira"
+
+    def get_issue(self, key):
+        return self.request_json("GET", f"/rest/api/2/issue/{key}")
+
+
+jira = JiraClient("https://example.com/jira", auth=HTTPBasicAuth("user", "password"))
+
+try:
+    issue = jira.get_issue("OPS-42")
+except ApiNotFoundError:
+    issue = None
+except ApiClientError as error:
+    print(error.status_code, error.attempts, error)
+    raise
+```
+
+- 2、4、8 秒と jitter を待って最大 3 回リトライし、`Retry-After` にも従います。
+- `429`、`500`、`502`、`503`、`504` と接続の切断でリトライするのは `GET`、`HEAD`、
+  `OPTIONS` だけです。書き込みは、確実にサーバーへ届いていない場合だけ再送します。
+  呼び出しごとに `retry=True` で変更できます。
+- スレッドごとに専用の `requests.Session` を使います。
+- リトライは `resilient_http_client.<service_name>` に記録します。logger を渡す必要は
+  ありません。
+- リトライしても失敗した場合は `ApiClientError` のサブクラスを送出します。
+
+[examples/service_clients.py](examples/service_clients.py) に Jira、Confluence、
+Mattermost のクライアント例があります。コピーして調整してください。
+
+## セッションファクトリ
+
+`create_session()` は Requests 標準の `Session`、`Response`、例外の型をそのまま使い、
+控えめな urllib3 のリトライ方針と必須のデフォルトタイムアウトだけを加えます。
 
 - 初回送信の後、最大 3 回までリトライします。
 - ステータスと read のリトライは、デフォルトでは `GET`、`HEAD`、`OPTIONS`
@@ -25,12 +74,6 @@ urllib3 のリトライ方針と必須のデフォルトタイムアウトだけ
   タプル（どちらか一方は `None` 可）を渡します。本当にタイムアウトが不要な場合
   だけ `timeout=None` を明示的に渡してください。省略すると `TypeError` に
   なります。
-
-パッケージが公開するのは次の 3 つだけです。
-
-```python
-from resilient_http_client import Retry, create_retry, create_session
-```
 
 ## インストール
 
@@ -49,7 +92,7 @@ uv add 'resilient-http-client @ git+https://github.com/elvinyao/httpclient-dev-t
 
 Python 3.9 以上に対応しています（CI で 3.9〜3.13 をテスト）。
 
-## クイックスタート
+## セッションファクトリのクイックスタート
 
 以下の例は短くするためにリクエストを 1 回だけ送っています。実際のサービスでは、
 起動時にセッションを 1 回だけ作り、すべての呼び出しで使い回し、終了時に閉じて
@@ -77,15 +120,14 @@ except requests.RequestException:
 
 ## 設計上の範囲
 
-このプロジェクトは、独自クライアント、設定モデル、業務例外、試行回数の統計、
-流量制御、サーキットブレーカー、全体のデッドラインを意図的に持ちません。
-認証、Cookie、リダイレクト、ログ、業務例外への変換は、Requests 標準の
-セッション／リクエスト／レスポンス API でそのまま行います。`headers`、`auth`、
-`proxies`、`verify`、`cert`、`trust_env`、`max_redirects` などは、返された
-`requests.Session` に直接設定してください。
+このパッケージには、特定サービス専用のクライアント、流量制御、サーキットブレーカー、
+非同期対応は含まれません。
 
-レスポンスヘッダーを受け取った後、ボディの読み込み中に起きたエラーは自動
-リトライされません。アプリケーション側で処理してください。リトライの仕組み、
+セッションファクトリでは、ベース URL、ログ、例外の変換、全体のデッドラインも
+アプリケーション側で扱います。`headers`、`auth`、`proxies`、`verify`、`cert`、
+`trust_env`、`max_redirects` などは、返された `requests.Session` に直接設定して
+ください。このセッションでは、レスポンスヘッダーを受け取った後、ボディの読み込み中に
+起きたエラーは自動リトライされません。リトライの仕組み、
 タイムアウト、例外処理、ストリーミング、本番運用での注意点は
 [利用ガイド](docs/ja/usage.md)を参照してください。
 
@@ -99,7 +141,7 @@ uv lock --check
 uv run pytest
 uv run ruff check .
 uv run ruff format --check .
-uv run mypy src
+uv run mypy
 uv build
 ```
 

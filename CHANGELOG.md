@@ -7,6 +7,25 @@ contain breaking changes).
 
 ## [Unreleased]
 
+## [0.6.0]
+
+### Added
+
+- `BaseApiClient`: a thread-safe base class for REST API clients. It uses one
+  `requests.Session` per thread, logs retries to
+  `resilient_http_client.<service_name>`, reports them to an optional `on_retry`
+  callback, and accepts absolute URLs only for the origin of `base_url`.
+- `RetryPolicy`: immutable retry settings with exact 2s, 4s, 8s backoff by
+  default, which a native urllib3 `Retry` cannot express. Writes are repeated
+  only if the request certainly never reached the server, unless the caller
+  opts in.
+- `ApiClientError` and its subclasses for transport, HTTP status and JSON
+  decoding failures.
+- `examples/service_clients.py` with clients for Jira, Confluence and
+  Mattermost, and an API client guide in English, Japanese and Chinese.
+
+`create_retry()` and `create_session()` are unchanged.
+
 ## [0.5.0]
 
 First release intended for PyPI, focused exclusively on the Requests backend.
@@ -50,5 +69,6 @@ First release intended for PyPI, focused exclusively on the Requests backend.
 
 Not published to PyPI. See the Git history.
 
-[Unreleased]: https://github.com/elvinyao/httpclient-dev-tools/compare/v0.5.0...HEAD
+[Unreleased]: https://github.com/elvinyao/httpclient-dev-tools/compare/v0.6.0...HEAD
+[0.6.0]: https://github.com/elvinyao/httpclient-dev-tools/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/elvinyao/httpclient-dev-tools/releases/tag/v0.5.0

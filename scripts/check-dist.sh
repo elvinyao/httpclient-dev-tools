@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Install the built wheel into a clean Python 3.9 environment and verify its
-# metadata, typing marker, Requests session factory, and minimal dependencies
+# metadata, typing marker, public entry points, and minimal dependencies
 # before the package reaches PyPI.
 set -euo pipefail
 
@@ -40,5 +40,6 @@ for unexpected in ("httpx", "aiohttp"):
     )
 
 resilient_http_client.create_session(resilient_http_client.create_retry(), timeout=(3, 20)).close()
+resilient_http_client.BaseApiClient("https://example.com").close()
 print(f"resilient-http-client {installed} verified cleanly")
 PY

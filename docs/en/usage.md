@@ -2,14 +2,15 @@
 
 **English** | [日本語](../ja/usage.md) | [简体中文](../zh/usage.md)
 
-This guide is for developers using `resilient-http-client`. It covers
-configuration in version 0.5.0, the actual retry semantics, timeouts, error
-handling and production concerns.
+This guide is for developers using `create_retry()` and `create_session()`. To
+write a client class for a REST API, see the [API client guide](api-client.md).
+This guide covers configuration in version 0.6.0, the actual retry semantics,
+timeouts, error handling and production concerns.
 
 ## 1. What this library does
 
-The library is a thin factory layer between Requests and urllib3's `Retry`. It
-exposes three names:
+This guide covers the thin factory layer between Requests and urllib3's `Retry`,
+which consists of three names:
 
 ```python
 from resilient_http_client import Retry, create_retry, create_session
@@ -22,11 +23,11 @@ from resilient_http_client import Retry, create_retry, create_session
   HTTP and HTTPS, and configures the session's default timeout (`timeout` is a
   required keyword-only argument).
 
-This library does not handle base URLs, domain exceptions, logging, rate
-limiting, overall deadlines, or different retry counts per status code. Those
-belong in your own client code or in separate components. It targets
-synchronous Requests workloads; see the FAQ if you need to call it from an
-asyncio application.
+This layer does not handle base URLs, domain exceptions, logging, rate limiting,
+overall deadlines, or different retry counts per status code. `BaseApiClient`
+provides base URLs, exceptions and logging; the rest belongs in separate
+components. The library targets synchronous Requests workloads; see the FAQ if
+you need to call it from an asyncio application.
 
 ## 2. Installation
 

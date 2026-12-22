@@ -6,10 +6,55 @@
 
 [English](README.md) | [日本語](README.ja.md) | **简体中文**
 
-面向 Requests 的轻量 retry session factory。
+基于 Requests 可靠调用 HTTP API 的基础组件。提供两层互相独立的能力，按需选用：
 
-它保持 Requests 原生的 `Session`、`Response` 和异常体系不变，只增加一套保守的
-urllib3 重试策略和必填的默认 timeout：
+| 需求 | 使用 | 文档 |
+| --- | --- | --- |
+| 线程安全的 REST API 客户端类，带重试、日志和结构化异常 | `BaseApiClient`、`RetryPolicy` | [API 客户端指南](docs/zh/api-client.md) |
+| 带重试的原生 `requests.Session` | `create_retry()`、`create_session()` | [使用指南](docs/zh/usage.md) |
+
+## API 客户端
+
+每个服务继承一次 `BaseApiClient`，所有线程共用一个实例：
+
+```python
+from requests.auth import HTTPBasicAuth
+
+from resilient_http_client import ApiClientError, ApiNotFoundError, BaseApiClient
+
+
+class JiraClient(BaseApiClient):
+    service_name = "jira"
+
+    def get_issue(self, key):
+        return self.request_json("GET", f"/rest/api/2/issue/{key}")
+
+
+jira = JiraClient("https://example.com/jira", auth=HTTPBasicAuth("user", "password"))
+
+try:
+    issue = jira.get_issue("OPS-42")
+except ApiNotFoundError:
+    issue = None
+except ApiClientError as error:
+    print(error.status_code, error.attempts, error)
+    raise
+```
+
+- 最多重试 3 次，等待 2、4、8 秒并加 jitter，遵循 `Retry-After`。
+- 只有 `GET`、`HEAD`、`OPTIONS` 会在 `429`、`500`、`502`、`503`、`504` 和连接中断时
+  重试。写操作只有在确定没有到达服务端时才会重发，除非该次调用传了 `retry=True`。
+- 每个线程使用自己的 `requests.Session`。
+- 重试日志写入 `resilient_http_client.<service_name>`，不需要传入 logger。
+- 重试后仍然失败时，抛出 `ApiClientError` 的子类。
+
+[examples/service_clients.py](examples/service_clients.py) 提供 Jira、Confluence 和
+Mattermost 的客户端示例，可复制后修改。
+
+## Session factory
+
+`create_session()` 保持 Requests 原生的 `Session`、`Response` 和异常体系不变，只增加
+一套保守的 urllib3 重试策略和必填的默认 timeout：
 
 - 首次发送失败后最多重试 3 次。
 - 默认 status 和 read retry 只允许 `GET`、`HEAD`、`OPTIONS`；连接阶段失败发生
@@ -22,12 +67,6 @@ urllib3 重试策略和必填的默认 timeout：
 - `timeout` 是必填的 keyword-only 参数：传入正数或 `(connect, read)` 元组
   （其中一项可为 `None`）；确实不需要超时时显式传 `timeout=None`。漏传会立即
   抛出 `TypeError`。
-
-这个包只公开三个入口：
-
-```python
-from resilient_http_client import Retry, create_retry, create_session
-```
 
 ## 安装
 
@@ -45,7 +84,7 @@ uv add 'resilient-http-client @ git+https://github.com/elvinyao/httpclient-dev-t
 
 支持 Python 3.9 及以上版本（CI 覆盖 3.9 到 3.13）。
 
-## 快速开始
+## Session factory 快速开始
 
 下面的示例为了简短只发一次请求。真实服务应在启动时创建一次 Session，在多次 API
 调用间复用，退出时关闭；每次调用都新建会反复做 TCP 和 TLS 握手，连接池也就失去
@@ -71,14 +110,12 @@ except requests.RequestException:
 
 ## 设计边界
 
-本项目有意不增加自定义 Client、配置模型、业务异常、attempt 统计、流量控制、
-熔断或总 deadline。应用继续使用 Requests 原生的 Session、request 和 Response
-API 处理认证、Cookie、redirect、日志和业务异常转换。`headers`、`auth`、
-`proxies`、`verify`、`cert`、`trust_env`、`max_redirects` 等配置直接在返回的
-`requests.Session` 上设置即可。
+本包不包含针对具体服务的客户端、流量控制、熔断和异步支持。
 
-收到响应头后、在读取响应体期间发生的错误不会被自动重试，需要由应用层自行处理。
-关于重试语义、timeout、异常处理、流式读取和生产环境注意事项，请参阅
+Session factory 还把 base URL、日志、异常转换和总 deadline 留给应用处理。
+`headers`、`auth`、`proxies`、`verify`、`cert`、`trust_env`、`max_redirects` 等配置
+直接在返回的 `requests.Session` 上设置即可。它创建的 Session 收到响应头后，在读取
+响应体期间发生的错误不会被自动重试。关于重试语义、timeout、异常处理、流式读取和生产环境注意事项，请参阅
 [使用指南](docs/zh/usage.md)。
 
 ## 本地开发
@@ -91,7 +128,7 @@ uv lock --check
 uv run pytest
 uv run ruff check .
 uv run ruff format --check .
-uv run mypy src
+uv run mypy
 uv build
 ```
 

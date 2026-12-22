@@ -6,11 +6,60 @@
 
 **English** | [日本語](https://github.com/elvinyao/httpclient-dev-tools/blob/main/README.ja.md) | [简体中文](https://github.com/elvinyao/httpclient-dev-tools/blob/main/README.zh-CN.md)
 
-Minimal retry session factory for Requests.
+Building blocks for calling HTTP APIs reliably with Requests. Choose one of two
+independent layers:
 
-It keeps Requests' native `Session`, `Response` and exception types untouched
-and only adds a conservative urllib3 retry policy and a required default
-timeout:
+| You want | Use | Guide |
+| --- | --- | --- |
+| A thread-safe client class for a REST API, with retries, logging and structured errors | `BaseApiClient`, `RetryPolicy` | [API client guide](https://github.com/elvinyao/httpclient-dev-tools/blob/main/docs/en/api-client.md) |
+| A plain `requests.Session` that retries | `create_retry()`, `create_session()` | [Usage guide](https://github.com/elvinyao/httpclient-dev-tools/blob/main/docs/en/usage.md) |
+
+## API client
+
+Subclass `BaseApiClient` once per service and share one instance between
+threads:
+
+```python
+from requests.auth import HTTPBasicAuth
+
+from resilient_http_client import ApiClientError, ApiNotFoundError, BaseApiClient
+
+
+class JiraClient(BaseApiClient):
+    service_name = "jira"
+
+    def get_issue(self, key):
+        return self.request_json("GET", f"/rest/api/2/issue/{key}")
+
+
+jira = JiraClient("https://example.com/jira", auth=HTTPBasicAuth("user", "password"))
+
+try:
+    issue = jira.get_issue("OPS-42")
+except ApiNotFoundError:
+    issue = None
+except ApiClientError as error:
+    print(error.status_code, error.attempts, error)
+    raise
+```
+
+- Up to 3 retries after 2, 4 and 8 seconds plus jitter, honoring `Retry-After`.
+- Only `GET`, `HEAD` and `OPTIONS` retry on `429`, `500`, `502`, `503`, `504`
+  and on broken connections. A write is repeated only if it certainly never
+  reached the server, unless you pass `retry=True` for that call.
+- Each thread has its own `requests.Session`.
+- Retries are logged to `resilient_http_client.<service_name>`; there is no
+  logger to pass in.
+- A call that still fails raises a subclass of `ApiClientError`.
+
+[examples/service_clients.py](https://github.com/elvinyao/httpclient-dev-tools/blob/main/examples/service_clients.py)
+contains clients for Jira, Confluence and Mattermost to copy and adapt.
+
+## Session factory
+
+`create_session()` keeps Requests' native `Session`, `Response` and exception
+types untouched and only adds a conservative urllib3 retry policy and a required
+default timeout:
 
 - At most 3 retries after the first attempt.
 - Status and read retries only for `GET`, `HEAD` and `OPTIONS` by default.
@@ -25,12 +74,6 @@ timeout:
 - `timeout` is a required keyword-only argument: pass a positive number or a
   `(connect, read)` tuple (either item may be `None`). To disable timeouts
   explicitly, pass `timeout=None`. Leaving it out raises `TypeError`.
-
-The package exposes three names:
-
-```python
-from resilient_http_client import Retry, create_retry, create_session
-```
 
 ## Installation
 
@@ -49,7 +92,7 @@ uv add 'resilient-http-client @ git+https://github.com/elvinyao/httpclient-dev-t
 
 Python 3.9 or newer is supported (tested on 3.9 to 3.13).
 
-## Quickstart
+## Session factory quickstart
 
 The example below sends a single request to stay short. A real service should
 create the session once at startup, reuse it for every call, and close it on
@@ -77,16 +120,14 @@ Full guide: [Usage guide](https://github.com/elvinyao/httpclient-dev-tools/blob/
 
 ## Scope
 
-This project deliberately does not add a custom client, a configuration model,
-domain exceptions, attempt statistics, rate limiting, circuit breaking or an
-overall deadline. Applications keep using Requests' native session, request and
-response APIs for authentication, cookies, redirects, logging and error
-mapping. Set `headers`, `auth`, `proxies`, `verify`, `cert`, `trust_env` or
-`max_redirects` directly on the returned `requests.Session`.
+The package contains no service-specific clients, rate limiting, circuit breaking
+or async support.
 
-Errors raised while reading the response body, after response headers have
-arrived, are never retried automatically; handle them in your application
-layer. See the
+The session factory also leaves base URLs, logging, error mapping and overall
+deadlines to the application. Set `headers`, `auth`, `proxies`, `verify`,
+`cert`, `trust_env` or `max_redirects` directly on the returned
+`requests.Session`. Its sessions never retry errors raised while reading the
+response body, after response headers have arrived. See the
 [usage guide](https://github.com/elvinyao/httpclient-dev-tools/blob/main/docs/en/usage.md)
 for retry semantics, timeouts, error handling, streaming and production notes.
 
@@ -100,7 +141,7 @@ uv lock --check
 uv run pytest
 uv run ruff check .
 uv run ruff format --check .
-uv run mypy src
+uv run mypy
 uv build
 ```
 
