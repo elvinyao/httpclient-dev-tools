@@ -1,12 +1,10 @@
-"""Unit tests for shared timeout validation."""
+"""Unit tests for timeout validation."""
 
 from __future__ import annotations
 
-import math
-
 import pytest
 
-from resilient_http._timeout import validate_timeout_value
+from resilient_http_client._timeout import validate_timeout_value
 
 
 def test_validate_timeout_value_accepts_valid_numbers() -> None:

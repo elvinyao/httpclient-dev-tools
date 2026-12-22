@@ -1,51 +1,62 @@
 [build-system]
-requires = ["setuptools>=68"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "resilient-http-client"
-version = "0.4.0"
-description = "Minimal retry client factories for Requests, HTTPX, and aiohttp."
+version = "0.6.0"
+description = "Thread-safe API client base class and retry session factory for Requests."
 readme = "README.md"
 requires-python = ">=3.9"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "Elvin Yao" }]
+keywords = ["http", "retry", "requests", "urllib3", "backoff", "timeout"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Developers",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.9",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Internet :: WWW/HTTP",
+    "Topic :: Software Development :: Libraries :: Python Modules",
+    "Typing :: Typed",
+]
 dependencies = [
     "requests>=2.32.5,<3",
     "urllib3>=2.6.3,<3",
 ]
 
-[project.optional-dependencies]
-httpx = [
-    "httpx>=0.28.1,<1",
-    "httpx-retries>=0.4.6,<0.5",
-]
-aiohttp = [
-    "aiohttp>=3.13.5,<3.14",
-]
-all = [
-    "aiohttp>=3.13.5,<3.14",
-    "httpx>=0.28.1,<1",
-    "httpx-retries>=0.4.6,<0.5",
-]
+[project.urls]
+Homepage = "https://github.com/elvinyao/httpclient-dev-tools"
+Documentation = "https://github.com/elvinyao/httpclient-dev-tools/tree/main/docs"
+Repository = "https://github.com/elvinyao/httpclient-dev-tools"
+Issues = "https://github.com/elvinyao/httpclient-dev-tools/issues"
+Changelog = "https://github.com/elvinyao/httpclient-dev-tools/blob/main/CHANGELOG.md"
 
 [dependency-groups]
 dev = [
-    "aiohttp>=3.13.5,<3.14",
-    "httpx>=0.28.1,<1",
-    "httpx-retries>=0.4.6,<0.5",
+    "mypy>=1.14,<2",
     "pytest>=8.3,<9",
     "ruff>=0.8,<1",
+    "types-requests>=2.32,<3",
 ]
 
 [tool.setuptools.packages.find]
 where = ["src"]
 
 [tool.setuptools.package-data]
-resilient_http = ["py.typed"]
+resilient_http_client = ["py.typed"]
 
 [tool.ruff]
 target-version = "py39"
 line-length = 120
-src = ["src", "tests"]
+src = ["src", "tests", "examples"]
 extend-exclude = [
     ".venv",
     "build",
@@ -74,7 +85,7 @@ ignore = [
 fixable = ["ALL"]
 
 [tool.ruff.lint.isort]
-known-first-party = ["resilient_http"]
+known-first-party = ["resilient_http_client"]
 
 [tool.ruff.format]
 quote-style = "double"
@@ -83,9 +94,15 @@ line-ending = "auto"
 skip-magic-trailing-comma = false
 docstring-code-format = true
 
+[tool.mypy]
+python_version = "3.9"
+strict = true
+files = ["src", "examples"]
+
 [tool.pytest.ini_options]
 minversion = "8.3"
 testpaths = ["tests"]
+pythonpath = ["examples"]
 addopts = [
     "--strict-config",
     "--strict-markers",

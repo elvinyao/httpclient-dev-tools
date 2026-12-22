@@ -1,13 +1,9 @@
 from __future__ import annotations
 
+import pickle
 import socket
-import threading
-import time
-from collections.abc import Callable, Iterator, Sequence
-from contextlib import suppress
-from dataclasses import dataclass
+from collections.abc import Sequence
 from http.client import RemoteDisconnected
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any, Optional, Union
 
 import pytest
@@ -26,37 +22,12 @@ from urllib3.exceptions import ProxyError as Urllib3ProxyError
 from urllib3.exceptions import SSLError as Urllib3SSLError
 from urllib3.util import Retry
 
-import resilient_http
-from resilient_http import create_retry, create_session
+import resilient_http_client
+from resilient_http_client import client, create_retry, create_session
+from scripted_server import ResponseSpec, ScriptedServer, ServerFactory
 
 # 中文测试说明使用中文全角标点，以保持注释的自然可读性。
 # ruff: noqa: RUF002, RUF003
-
-
-@dataclass(frozen=True)
-class ResponseSpec:
-    """描述本地测试服务器对一次请求采取的确定性动作。"""
-
-    status: int = 200
-    body: bytes = b""
-    headers: tuple[tuple[str, str], ...] = ()
-    delay_before_headers: float = 0
-    delay_before_body: float = 0
-    disconnect_before_headers: bool = False
-    declared_length: Optional[int] = None
-
-
-ServerAction = Union[int, ResponseSpec]
-RecordedRequest = tuple[str, str, bytes]
-
-
-class QuietThreadingHTTPServer(ThreadingHTTPServer):
-    """测试故意制造断连，因此不把预期的 handler 异常输出到 stderr。"""
-
-    daemon_threads = True
-
-    def handle_error(self, request: Any, client_address: Any) -> None:
-        return None
 
 
 class TimeoutRecordingAdapter(HTTPAdapter):
@@ -76,141 +47,6 @@ class TimeoutRecordingAdapter(HTTPAdapter):
         response.request = request
         response._content = b"ok"
         return response
-
-
-class ScriptedServer:
-    """真实监听 loopback 的 HTTP server，按顺序执行预设响应。"""
-
-    def __init__(self, actions: Sequence[ServerAction]) -> None:
-        if not actions:
-            raise ValueError("actions cannot be empty")
-
-        self._actions = tuple(actions)
-        self._index = 0
-        self._lock = threading.Lock()
-        self.requests: list[RecordedRequest] = []
-        self._server: Optional[QuietThreadingHTTPServer] = None
-        self._thread: Optional[threading.Thread] = None
-
-    def start(self) -> ScriptedServer:
-        """启动服务器；每个实例使用操作系统分配的独立端口。"""
-
-        scripted = self
-
-        class Handler(BaseHTTPRequestHandler):
-            protocol_version = "HTTP/1.1"
-
-            def _respond(self) -> None:
-                content_length = int(self.headers.get("Content-Length", "0"))
-                request_body = self.rfile.read(content_length) if content_length else b""
-
-                with scripted._lock:
-                    scripted.requests.append((self.command, self.path, request_body))
-                    index = min(scripted._index, len(scripted._actions) - 1)
-                    action = scripted._actions[index]
-                    scripted._index += 1
-
-                if isinstance(action, int):
-                    spec = ResponseSpec(status=action, body=str(action).encode("ascii"))
-                else:
-                    spec = action
-
-                if spec.disconnect_before_headers:
-                    # 在收到请求后、发送响应头前关闭连接，稳定模拟 remote reset/disconnect。
-                    self.close_connection = True
-                    with suppress(OSError):
-                        self.connection.shutdown(socket.SHUT_RDWR)
-                    self.connection.close()
-                    return
-
-                if spec.delay_before_headers:
-                    time.sleep(spec.delay_before_headers)
-
-                response_body = b"" if self.command == "HEAD" else spec.body
-                declared_length = len(response_body) if spec.declared_length is None else spec.declared_length
-                self.send_response(spec.status)
-                for name, value in spec.headers:
-                    self.send_header(name, value)
-                self.send_header("Content-Length", str(declared_length))
-                self.end_headers()
-
-                if spec.delay_before_body:
-                    time.sleep(spec.delay_before_body)
-
-                if response_body:
-                    try:
-                        self.wfile.write(response_body)
-                        self.wfile.flush()
-                    except (BrokenPipeError, ConnectionResetError):
-                        # read-timeout 用例中的客户端已经主动关闭第一条超时连接。
-                        return
-
-                if declared_length > len(response_body):
-                    # Content-Length 大于实际 body，并立即送出 EOF，模拟下载中途断线。
-                    self.close_connection = True
-                    with suppress(OSError):
-                        self.connection.shutdown(socket.SHUT_WR)
-
-            do_DELETE = _respond
-            do_GET = _respond
-            do_HEAD = _respond
-            do_OPTIONS = _respond
-            do_PATCH = _respond
-            do_POST = _respond
-            do_PUT = _respond
-
-            def log_message(self, *args: Any) -> None:
-                return None
-
-        self._server = QuietThreadingHTTPServer(("127.0.0.1", 0), Handler)
-        self._thread = threading.Thread(
-            target=self._server.serve_forever,
-            kwargs={"poll_interval": 0.01},
-            daemon=True,
-        )
-        self._thread.start()
-        return self
-
-    @property
-    def url(self) -> str:
-        """返回服务器的稳定测试资源 URL。"""
-
-        if self._server is None:
-            raise RuntimeError("server has not been started")
-        host, port = self._server.server_address
-        return f"http://{host}:{port}/resource"
-
-    def close(self) -> None:
-        """停止 server 并等待 accept loop 退出，避免测试间泄漏线程或端口。"""
-
-        if self._server is None or self._thread is None:
-            return
-        self._server.shutdown()
-        self._server.server_close()
-        self._thread.join(timeout=5)
-        self._server = None
-        self._thread = None
-
-
-ServerFactory = Callable[[Sequence[ServerAction]], ScriptedServer]
-
-
-@pytest.fixture
-def server_factory(monkeypatch: pytest.MonkeyPatch) -> Iterator[ServerFactory]:
-    """提供自动清理的真实 HTTP server，并确保 loopback 请求不经过环境代理。"""
-
-    monkeypatch.setenv("NO_PROXY", "127.0.0.1,localhost")
-    servers: list[ScriptedServer] = []
-
-    def create(actions: Sequence[ServerAction]) -> ScriptedServer:
-        server = ScriptedServer(actions).start()
-        servers.append(server)
-        return server
-
-    yield create
-
-    for server in reversed(servers):
-        server.close()
 
 
 def make_retry(
@@ -243,7 +79,7 @@ def make_retry(
 def create_test_session(retry: Retry) -> requests.Session:
     """创建受测 Session 并禁用环境代理，保证 CI 的 HTTP_PROXY 不会改变异常分类。"""
 
-    session = create_session(retry)
+    session = create_session(retry, timeout=None)
     session.trust_env = False
     return session
 
@@ -309,13 +145,31 @@ def contains_exception(error: BaseException, expected_type: type[BaseException])
     return False
 
 
-def test_only_retry_and_factories_are_public() -> None:
-    """场景：使用者从包根入口导入；预期：仅暴露原生 Retry、两个 factory，旧 API 不再可见。"""
+def test_public_names_are_importable_and_old_symbols_are_gone() -> None:
+    """场景：使用者从包根入口导入；预期：公开名称与 __all__ 一致，旧 API 不再可见。"""
 
-    assert resilient_http.__all__ == ["Retry", "create_retry", "create_session"]
-    assert resilient_http.Retry is Retry
-    assert resilient_http.create_retry is create_retry
-    assert resilient_http.create_session is create_session
+    assert set(resilient_http_client.__all__) == {
+        "ApiAuthError",
+        "ApiClientError",
+        "ApiConnectionError",
+        "ApiDecodeError",
+        "ApiHttpError",
+        "ApiNotFoundError",
+        "ApiRateLimitError",
+        "ApiServerError",
+        "ApiTimeoutError",
+        "ApiTransportError",
+        "BaseApiClient",
+        "Retry",
+        "RetryEvent",
+        "RetryPolicy",
+        "create_retry",
+        "create_session",
+    }
+    assert all(hasattr(resilient_http_client, name) for name in resilient_http_client.__all__)
+    assert resilient_http_client.Retry is Retry
+    assert resilient_http_client.create_retry is create_retry
+    assert resilient_http_client.create_session is create_session
 
     old_symbols = (
         "AsyncHttpClient",
@@ -332,7 +186,15 @@ def test_only_retry_and_factories_are_public() -> None:
         "TimeoutConfig",
         "retry_from_dict",
     )
-    assert all(not hasattr(resilient_http, name) for name in old_symbols)
+    assert all(not hasattr(resilient_http_client, name) for name in old_symbols)
+
+
+def test_client_module_exports_only_factories() -> None:
+    """场景：检查 client 子模块的 __all__；预期：仅导出两个 factory，不泄漏私有辅助符号。"""
+
+    assert client.__all__ == ["create_retry", "create_session"]
+    assert client.create_retry is create_retry
+    assert client.create_session is create_session
 
 
 def test_create_retry_builds_documented_default_policy() -> None:
@@ -350,6 +212,9 @@ def test_create_retry_builds_documented_default_policy() -> None:
     assert retry.allowed_methods == frozenset({"GET", "HEAD", "OPTIONS"})
     assert retry.status_forcelist == frozenset({429, 500, 502, 503, 504})
     assert retry.backoff_factor == 0.5
+    assert retry.backoff_max == 30.0
+    assert retry.backoff_jitter == 0.5
+    assert retry.retry_after_max == 60
     assert retry.raise_on_status is False
     assert retry.respect_retry_after_header is True
     assert retry.history == ()
@@ -367,6 +232,9 @@ def test_create_retry_accepts_every_supported_policy_override() -> None:
         allowed_methods=frozenset({"POST"}),
         status_forcelist=frozenset({418}),
         backoff_factor=1.25,
+        backoff_max=10.0,
+        backoff_jitter=0.0,
+        retry_after_max=5,
         raise_on_status=True,
     )
 
@@ -380,6 +248,9 @@ def test_create_retry_accepts_every_supported_policy_override() -> None:
     assert retry.allowed_methods == frozenset({"POST"})
     assert retry.status_forcelist == frozenset({418})
     assert retry.backoff_factor == 1.25
+    assert retry.backoff_max == 10.0
+    assert retry.backoff_jitter == 0.0
+    assert retry.retry_after_max == 5
     assert retry.raise_on_status is True
     assert retry.respect_retry_after_header is True
 
@@ -446,7 +317,7 @@ def test_create_session_rejects_non_retry_values(invalid_retry: object) -> None:
     """场景：调用方传入非 urllib3 Retry；预期：factory 立即报 TypeError，不创建半配置 Session。"""
 
     with pytest.raises(TypeError, match=r"urllib3\.util\.Retry"):
-        create_session(invalid_retry)  # type: ignore[arg-type]
+        create_session(invalid_retry, timeout=None)  # type: ignore[arg-type]
 
 
 @pytest.mark.parametrize("style", ["get", "post", "send"], ids=["get", "post", "direct-send"])
@@ -531,6 +402,20 @@ def test_timeout_session_request_preserves_positional_params_argument() -> None:
     assert recorder.timeouts == [(1, 2)]
 
 
+def test_timeout_session_request_accepts_bytes_method_and_url() -> None:
+    """场景：向 _TimeoutSession.request 传入 bytes 类型的 method 与 url；预期：透传给 Requests 并应用默认 timeout。"""
+
+    with create_session(Retry(total=0), timeout=(1, 2)) as session:
+        session.trust_env = False
+        recorder = mount_timeout_recorder(session)
+        response = session.request(b"get", b"http://timeout.test/resource")
+
+    assert response.status_code == 200
+    assert response.request.method == "GET"
+    assert response.request.url == "http://timeout.test/resource"
+    assert recorder.timeouts == [(1, 2)]
+
+
 def test_positional_timeout_none_disables_default_timeout() -> None:
     """场景：按 Requests 原生签名把第九个 timeout 位置参数显式设为 None；预期：不回填 Session 默认值。"""
 
@@ -585,12 +470,18 @@ def test_effective_default_timeout_is_preserved_across_redirect_hops(
     ]
 
 
-@pytest.mark.parametrize("explicit_none", [False, True], ids=["omitted", "explicit-none"])
-def test_create_session_without_default_timeout_returns_native_session(explicit_none: bool) -> None:
-    """场景：factory 省略 timeout 或显式传 None；预期：返回普通 requests.Session，不引入私有 timeout 行为。"""
+def test_create_session_requires_timeout_argument() -> None:
+    """场景：factory 省略 timeout；预期：立即 TypeError，不会静默创建无限等待的 Session。"""
+
+    with pytest.raises(TypeError, match="timeout"):
+        create_session(Retry(total=0))  # type: ignore[call-arg]
+
+
+def test_create_session_without_default_timeout_returns_native_session() -> None:
+    """场景：factory 显式传 timeout=None；预期：返回普通 requests.Session，不引入私有 timeout 行为。"""
 
     retry = Retry(total=0)
-    session = create_session(retry, timeout=None) if explicit_none else create_session(retry)
+    session = create_session(retry, timeout=None)
 
     try:
         assert type(session) is requests.Session
@@ -604,7 +495,7 @@ def test_create_session_without_default_timeout_returns_native_session(explicit_
 def test_native_session_without_default_timeout_preserves_requests_none(style: str) -> None:
     """场景：未配置 factory timeout 并省略单次值；预期：GET、POST 与 send 都保持 Requests 原生 None。"""
 
-    with create_session(Retry(total=0)) as session:
+    with create_session(Retry(total=0), timeout=None) as session:
         session.trust_env = False
         recorder = mount_timeout_recorder(session)
         response = issue_timeout_probe(session, style)
@@ -693,6 +584,28 @@ def test_retry_after_header_can_trigger_retry_without_status_forcelist(
     assert response.status_code == 200
     assert request_methods(server) == ["GET", "GET"]
     assert sleep_calls == [1]
+
+
+def test_large_retry_after_is_cut_to_helper_default_cap(
+    monkeypatch: pytest.MonkeyPatch,
+    server_factory: ServerFactory,
+) -> None:
+    """场景：上游返回 Retry-After: 3600；预期：helper 默认把等待截到 60 秒，而不是 urllib3 的 6 小时。"""
+
+    sleep_calls: list[float] = []
+    monkeypatch.setattr("urllib3.util.retry.time.sleep", sleep_calls.append)
+    server = server_factory(
+        [
+            ResponseSpec(status=429, headers=(("Retry-After", "3600"),)),
+            ResponseSpec(status=200, body=b"ok"),
+        ]
+    )
+
+    with create_test_session(create_retry(total=1)) as session:
+        response = session.get(server.url, timeout=1)
+
+    assert response.status_code == 200
+    assert sleep_calls == [60]
 
 
 def test_retry_after_header_is_ignored_when_support_is_disabled(
@@ -1308,17 +1221,26 @@ def test_redirect_loop_uses_requests_native_too_many_redirects(
 
 
 def test_timeout_session_pickle_roundtrip() -> None:
-    """场景：_TimeoutSession 被序列化并反序列化；预期：保持 _default_timeout 且仍能正常发请求。"""
+    """场景：_TimeoutSession 被序列化并反序列化；预期：保持 _default_timeout 与 max_retries 且仍能正常发请求。"""
 
-    import pickle
+    retry = create_retry(total=2, status_forcelist={503})
+    with create_session(retry, timeout=(1.5, 3.5)) as session:
+        pickled = pickle.dumps(session)
 
-    session = create_session(Retry(total=0), timeout=(1.5, 3.5))
-    pickled = pickle.dumps(session)
-    restored = pickle.loads(pickled)
+    with pickle.loads(pickled) as restored:
+        restored.trust_env = False
+        assert getattr(restored, "_default_timeout", None) == (1.5, 3.5)
+        for url in ("http://example.test", "https://example.test"):
+            adapter = restored.get_adapter(url)
+            assert isinstance(adapter, HTTPAdapter)
+            assert isinstance(adapter.max_retries, Retry)
+            assert adapter.max_retries.total == retry.total
+            assert adapter.max_retries.status_forcelist == retry.status_forcelist
+            assert adapter.max_retries.allowed_methods == retry.allowed_methods
 
-    assert getattr(restored, "_default_timeout", None) == (1.5, 3.5)
-    recorder = mount_timeout_recorder(restored)
-    response = issue_timeout_probe(restored, "get")
+        recorder = mount_timeout_recorder(restored)
+        response = issue_timeout_probe(restored, "get")
+
     assert response.status_code == 200
     assert recorder.timeouts == [(1.5, 3.5)]
 
@@ -1366,3 +1288,14 @@ def test_create_retry_normalizes_methods_and_rejects_empty_or_string() -> None:
     with pytest.raises(ValueError, match="must not be empty"):
         create_retry(allowed_methods=[])
 
+
+@pytest.mark.parametrize(
+    "invalid_methods",
+    [b"GET", bytearray(b"GET")],
+    ids=["bytes", "bytearray"],
+)
+def test_create_retry_rejects_bytes_and_bytearray_allowed_methods(invalid_methods: Any) -> None:
+    """场景：allowed_methods 传入 bytes 或 bytearray；预期：立即抛 TypeError，而非遍历整数导致 AttributeError。"""
+
+    with pytest.raises(TypeError, match="must be a collection of method names"):
+        create_retry(allowed_methods=invalid_methods)

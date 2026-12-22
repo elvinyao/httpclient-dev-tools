@@ -1,61 +1,109 @@
-# Resilient HTTP Client 0.4.0
+# Resilient HTTP Client
 
-为 Requests、HTTPX 和 aiohttp 提供轻量的 retry client/session factory。
+[![CI](https://github.com/elvinyao/httpclient-dev-tools/actions/workflows/ci.yml/badge.svg)](https://github.com/elvinyao/httpclient-dev-tools/actions/workflows/ci.yml)
+[![PyPI](https://img.shields.io/pypi/v/resilient-http-client)](https://pypi.org/project/resilient-http-client/)
+[![Python](https://img.shields.io/pypi/pyversions/resilient-http-client)](https://pypi.org/project/resilient-http-client/)
 
-三个后端都保持各自客户端、Response 和异常体系不变，并提供尽量一致的默认策略：
+**English** | [日本語](https://github.com/elvinyao/httpclient-dev-tools/blob/main/README.ja.md) | [简体中文](https://github.com/elvinyao/httpclient-dev-tools/blob/main/README.zh-CN.md)
 
-- 首次发送失败后最多重试 3 次。
-- 默认 status/read retry 只允许 `GET`、`HEAD`、`OPTIONS`；Requests/aiohttp 的
-  connect retry 是例外，详见后端对比。
-- 默认状态码为 `429`、`500`、`502`、`503`、`504`。
-- 默认指数退避系数为 `0.5`，并处理 `Retry-After`。
-- 每次 factory 默认都创建独立客户端和连接池；HTTPX 显式注入 transport 时由调用方
-  保证不复用。
-- timeout 必须由 APP 主动配置；省略时不设置隐藏 timeout。
+Building blocks for calling HTTP APIs reliably with Requests. Choose one of two
+independent layers:
 
-根包继续保持原来的 Requests API。HTTPX 和 aiohttp 使用独立子模块，避免三个
-`Retry` 类型和同名 factory 混在一起：
+| You want | Use | Guide |
+| --- | --- | --- |
+| A thread-safe client class for a REST API, with retries, logging and structured errors | `BaseApiClient`, `RetryPolicy` | [API client guide](https://github.com/elvinyao/httpclient-dev-tools/blob/main/docs/en/api-client.md) |
+| A plain `requests.Session` that retries | `create_retry()`, `create_session()` | [Usage guide](https://github.com/elvinyao/httpclient-dev-tools/blob/main/docs/en/usage.md) |
+
+## API client
+
+Subclass `BaseApiClient` once per service and share one instance between
+threads:
 
 ```python
-# Requests
-from resilient_http import Retry, create_retry, create_session
+from requests.auth import HTTPBasicAuth
 
-# HTTPX
-from resilient_http.httpx import (
-    Retry,
-    create_async_client,
-    create_client,
-    create_retry,
-)
+from resilient_http_client import ApiClientError, ApiNotFoundError, BaseApiClient
 
-# aiohttp
-from resilient_http.aiohttp import Retry, create_retry, create_session
+
+class JiraClient(BaseApiClient):
+    service_name = "jira"
+
+    def get_issue(self, key):
+        return self.request_json("GET", f"/rest/api/2/issue/{key}")
+
+
+jira = JiraClient("https://example.com/jira", auth=HTTPBasicAuth("user", "password"))
+
+try:
+    issue = jira.get_issue("OPS-42")
+except ApiNotFoundError:
+    issue = None
+except ApiClientError as error:
+    print(error.status_code, error.attempts, error)
+    raise
 ```
 
-## 安装
+- Up to 3 retries after 2, 4 and 8 seconds plus jitter, honoring `Retry-After`.
+- Only `GET`, `HEAD` and `OPTIONS` retry on `429`, `500`, `502`, `503`, `504`
+  and on broken connections. A write is repeated only if it certainly never
+  reached the server, unless you pass `retry=True` for that call.
+- Each thread has its own `requests.Session`.
+- Retries are logged to `resilient_http_client.<service_name>`; there is no
+  logger to pass in.
+- A call that still fails raises a subclass of `ApiClientError`.
 
-Requests 后端是基础安装的一部分：
+[examples/service_clients.py](https://github.com/elvinyao/httpclient-dev-tools/blob/main/examples/service_clients.py)
+contains clients for Jira, Confluence and Mattermost to copy and adapt.
+
+## Session factory
+
+`create_session()` keeps Requests' native `Session`, `Response` and exception
+types untouched and only adds a conservative urllib3 retry policy and a required
+default timeout:
+
+- At most 3 retries after the first attempt.
+- Status and read retries only for `GET`, `HEAD` and `OPTIONS` by default.
+  Connection failures happen before the request is sent, so they are still
+  retried for any method.
+- Retries on status `429`, `500`, `502`, `503` and `504`.
+- Exponential backoff with factor `0.5`, random jitter, and `Retry-After`
+  support. A single `Retry-After` wait is capped at 60 seconds by default, so
+  one upstream header cannot park a worker for hours.
+- Every `create_session()` call creates an independent `requests.Session` and
+  its own `HTTPAdapter` connection pools.
+- `timeout` is a required keyword-only argument: pass a positive number or a
+  `(connect, read)` tuple (either item may be `None`). To disable timeouts
+  explicitly, pass `timeout=None`. Leaving it out raises `TypeError`.
+
+## Installation
 
 ```bash
+pip install resilient-http-client
+# or
 uv add resilient-http-client
 ```
 
-按需安装 HTTPX、aiohttp 或全部后端：
+To use a version that is not on PyPI yet, install from GitHub and pin a tag or
+commit:
 
 ```bash
-uv add 'resilient-http-client[httpx]'
-uv add 'resilient-http-client[aiohttp]'
-uv add 'resilient-http-client[all]'
+uv add 'resilient-http-client @ git+https://github.com/elvinyao/httpclient-dev-tools@<tag-or-commit>'
 ```
 
-项目支持 Python 3.9 及以上版本。
+Python 3.9 or newer is supported (tested on 3.9 to 3.13).
 
-## Requests quickstart
+## Session factory quickstart
+
+The example below sends a single request to stay short. A real service should
+create the session once at startup, reuse it for every call, and close it on
+shutdown. Creating one per call repeats the TCP and TLS handshake and defeats
+the connection pool. The usage guide shows the full pattern in its `get_user()`
+example.
 
 ```python
 import requests
 
-from resilient_http import create_retry, create_session
+from resilient_http_client import create_retry, create_session
 
 
 try:
@@ -64,122 +112,52 @@ try:
         response.raise_for_status()
         data = response.json()
 except requests.RequestException:
-    # 记录最终失败、转换业务异常或执行降级。
+    # Log the final failure, map it to a domain error, or degrade gracefully.
     raise
 ```
 
-详细说明：[Requests 使用指南](docs/usage.md)。
+Full guide: [Usage guide](https://github.com/elvinyao/httpclient-dev-tools/blob/main/docs/en/usage.md).
 
-## HTTPX quickstart
+## Scope
 
-同步 Client：
+The package contains no service-specific clients, rate limiting, circuit breaking
+or async support.
 
-```python
-import httpx
+The session factory also leaves base URLs, logging, error mapping and overall
+deadlines to the application. Set `headers`, `auth`, `proxies`, `verify`,
+`cert`, `trust_env` or `max_redirects` directly on the returned
+`requests.Session`. Its sessions never retry errors raised while reading the
+response body, after response headers have arrived. See the
+[usage guide](https://github.com/elvinyao/httpclient-dev-tools/blob/main/docs/en/usage.md)
+for retry semantics, timeouts, error handling, streaming and production notes.
 
-from resilient_http.httpx import create_client, create_retry
+## Development
 
-
-try:
-    with create_client(create_retry(), timeout=(3, 20)) as client:
-        response = client.get("https://api.example.com/health")
-        response.raise_for_status()
-        data = response.json()
-except httpx.HTTPError:
-    raise
-```
-
-异步 Client 使用同一份策略：
-
-```python
-import httpx
-
-from resilient_http.httpx import create_async_client, create_retry
-
-
-async def fetch_health() -> dict:
-    try:
-        async with create_async_client(
-            create_retry(),
-            timeout=(3, 20),
-        ) as client:
-            response = await client.get("https://api.example.com/health")
-            response.raise_for_status()
-            return response.json()
-    except httpx.HTTPError:
-        raise
-```
-
-详细说明：[HTTPX 使用指南](docs/httpx.md)。
-
-## aiohttp quickstart
-
-```python
-import aiohttp
-
-from resilient_http.aiohttp import create_retry, create_session
-
-
-async def fetch_health() -> dict:
-    try:
-        async with create_session(
-            create_retry(),
-            timeout=(3, 20),
-        ) as session:
-            async with session.get(
-                "https://api.example.com/health",
-            ) as response:
-                response.raise_for_status()
-                return await response.json()
-    except aiohttp.ClientError:
-        raise
-```
-
-详细说明：[aiohttp 使用指南](docs/aiohttp.md)。
-
-## 选择后端前必须知道的差异
-
-相似的 factory 不会掩盖底层库的真实语义：
-
-- Requests 和 aiohttp 使用 `urllib3.util.Retry`，支持 `connect`、`read`、
-  `status`、`other` 分类预算；HTTPX 使用 `httpx_retries.Retry`，只有 `total`。
-- Requests/aiohttp 的 connect retry 不受 `allowed_methods` 限制；HTTPX 的
-  `allowed_methods` 会同时限制状态和所有 transport 异常 retry。
-- Requests 和 aiohttp 的 GET 默认自动跟随 redirect（HEAD 默认不跟随）；HTTPX
-  默认不跟随。
-- 三个后端的 timeout 字段和单次覆盖方式不同。
-- 收到响应头后，在消费响应体期间发生的错误都不会被这些 transport/middleware
-  自动 retry。
-
-完整矩阵和迁移建议见[三个后端对比](docs/comparison.md)。
-
-## 设计边界
-
-本项目有意不增加自定义 Client、配置模型、业务异常、attempt 统计、base URL、
-流量控制、熔断或总 deadline。APP 继续使用 Requests、HTTPX、aiohttp 的原生
-request/Response API 处理认证、Cookie、redirect、日志和业务异常转换。factory
-主要接收 retry 与 timeout；HTTPX factory 另提供可选的原生底层 `transport` 注入，
-用于 proxy、TLS、HTTP/2 或连接池配置。其他高级客户端参数继续直接组合底层客户端
-及其 retry 接入点。
-
-## 本地开发
-
-项目使用 uv 管理依赖和 lockfile：
+The project uses uv for dependencies and the lockfile:
 
 ```bash
-uv sync --all-extras
+uv sync --frozen
 uv lock --check
 uv run pytest
 uv run ruff check .
 uv run ruff format --check .
+uv run mypy
 uv build
 ```
 
-自动修复和格式化：
+Auto-fix and format:
 
 ```bash
 uv run ruff check . --fix
 uv run ruff format .
 ```
 
-测试使用本地 HTTP server 或受控 transport，不访问公网。
+The tests use a local HTTP server and never reach the public internet. Release
+steps are in
+[RELEASING.md](https://github.com/elvinyao/httpclient-dev-tools/blob/main/RELEASING.md),
+and changes are listed in the
+[changelog](https://github.com/elvinyao/httpclient-dev-tools/blob/main/CHANGELOG.md).
+
+## License
+
+[MIT](https://github.com/elvinyao/httpclient-dev-tools/blob/main/LICENSE)

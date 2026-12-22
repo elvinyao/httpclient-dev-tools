@@ -1,15 +1,12 @@
-"""Shared validation for the Requests-style timeouts accepted by the factories.
+"""Validation for the Requests-style timeouts accepted by ``create_session``.
 
-Every backend accepts the same "simple" timeout forms at factory time: ``None``,
-a single number, or a tuple of numbers/``None``. Validating them here lets a
-misconfiguration fail when the client is created instead of on the first
-request, and keeps the error types identical across backends:
+``create_session`` accepts ``None``, a single positive number, or a
+``(connect, read)`` tuple of positive numbers/``None``. Validating components
+here lets a misconfiguration fail at factory time instead of on the first
+request:
 
 - ``TypeError`` for a value of the wrong type or a tuple of the wrong length.
 - ``ValueError`` for a number that is not finite or not greater than zero.
-
-Native timeout objects (``httpx.Timeout``, ``aiohttp.ClientTimeout``) are not
-handled here; each backend passes them through unchanged.
 """
 
 from __future__ import annotations
